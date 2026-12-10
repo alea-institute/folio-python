@@ -818,6 +818,7 @@ class FOLIO(_OntologyState):
                 owl_class.preferred_label = child.text
 
                 # add triple
+                self.triples.append((owl_class.iri, "skos:prefLabel", child.text))
             elif (
                 child.tag == self.get_ns_tag("skos", "altLabel")
                 and child.text is not None
