@@ -235,6 +235,46 @@ def test_classes_in_branch(graph, recipes, branch):
     assert len(results) == 2
 
 
+@pytest.mark.parametrize("limit", [0, -1, 1, 2])
+def test_class_query_limits(graph, limit):
+    results = graph.query(any_text="trust", branch="AREA_OF_LAW", limit=limit)
+    expected = [BASE + "Rtrust", BASE + "Restate"]
+    assert [item.iri for item in results] == expected[: max(limit, 0)]
+
+
+@pytest.mark.parametrize("limit", [0, -1, 1, 2])
+def test_property_query_limits(graph, limit):
+    results = graph.query_properties(
+        label="has", domain_iri="Rtrust", range_iri="Rtrustee", limit=limit
+    )
+    expected = [BASE + "PhasTrustee", BASE + "Psecondary", BASE + "PnoInverse"]
+    assert [item.iri for item in results] == expected[: max(limit, 0)]
+
+
+@pytest.mark.parametrize("limit", [0, -1])
+@pytest.mark.parametrize(
+    "method,filters,filter_lookup,collection",
+    [
+        ("query", {"branch": "AREA_OF_LAW"}, "get_children", "classes"),
+        (
+            "query_properties",
+            {"domain_iri": "Rtrust"},
+            "normalize_iri",
+            "object_properties",
+        ),
+    ],
+)
+def test_nonpositive_query_limit_bypasses_graph(
+    graph, monkeypatch, limit, method, filters, filter_lookup, collection
+):
+    def fail(*args, **kwargs):
+        pytest.fail("A nonpositive limit must bypass filter setup")
+
+    monkeypatch.setattr(graph, filter_lookup, fail)
+    monkeypatch.setattr(graph, collection, None)
+    assert getattr(graph, method)(limit=limit, **filters) == []
+
+
 @pytest.mark.parametrize(
     "text,branch",
     [("missing", "AREA_OF_LAW"), ("trust", "unknown"), ("trustee", "AREA_OF_LAW")],
@@ -321,6 +361,12 @@ def test_connections_between_branches(graph, recipes):
         {"target_text": "missing"},
         {"source_branch": "unknown"},
         {"property_text": "missing"},
+        {"source_limit": 0},
+        {"source_limit": -1},
+        {"target_limit": 0},
+        {"target_limit": -1},
+        {"property_limit_per_pair": 0},
+        {"property_limit_per_pair": -1},
     ],
 )
 def test_composition_empty_results(graph, recipes, overrides):

@@ -237,14 +237,15 @@ match. The composition also returns `[]` if either class selection is empty.
   relationship between instances.
 - **Match modes differ.** `"substring"` (the default) and `"regex"` ignore case;
   `"exact"` is case-sensitive. `"fuzzy"` requires the optional search dependency.
-- **Limits select partial results.** Use positive limits. Both query methods
-  return the first matches in stored iteration order, without an alphabetical or
-  relevance-order guarantee. Each recipe's `limit` defaults to 20. The composed
-  recipe instead has independent `source_limit=5`, `target_limit=5`, and
-  `property_limit_per_pair=3` defaults: at most 75 rows, with the property limit
-  applied separately to every pair. This is a bounded selection, not an exhaustive
-  join; raising only the property limit cannot recover classes omitted by the
-  source or target limit.
+- **Limits select partial results.** Both query methods return `[]` for zero or
+  negative limits without scanning the graph. Positive limits return the first
+  matches in stored iteration order, which can differ from alphabetical or
+  relevance order. The class and property recipes default to `limit=20`.
+  The composed recipe has independent `source_limit=5`,
+  `target_limit=5`, and `property_limit_per_pair=3` defaults for at most 75 rows.
+  Any one of those limits at zero or below produces `[]`. The property limit
+  applies separately to every pair of selected classes. To include more
+  classes, raise the source or target limit.
 
 ### Executable coverage
 
@@ -263,6 +264,7 @@ uv run pytest tests/test_structured_query_examples.py
 | Regex labels snippet | `test_readme_regex_labels` |
 | Parent plus leaf snippet | `test_readme_leaf_descendants` |
 | Inverse-only properties snippet | `test_readme_inverse_properties` |
+| Structured query limits | `test_class_query_limits`, `test_property_query_limits`, `test_nonpositive_query_limit_bypasses_graph` |
 | Import recipes without constructing a graph | `test_recipe_import_does_not_construct_graph` |
 | Class text and branch recipe | `test_classes_in_branch`, `test_class_filters_empty_intersection` |
 | Property text, domain, range, and inverse recipe | `test_properties_between`, `test_property_endpoints_are_explicit`, `test_property_filters_empty_intersection` |
