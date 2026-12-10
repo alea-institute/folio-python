@@ -1342,80 +1342,81 @@ class FOLIO:
         self, iri: str, max_depth: int = DEFAULT_MAX_DEPTH
     ) -> List[OWLClass]:
         """
-        Recursive function to get the subgraph of the FOLIO ontology.
+        Get the starting class and its distinct descendants in depth-first
+        discovery order.
 
         Args:
             iri (str): The IRI of the OWL class to start from.
-            max_depth (int): The maximum depth to traverse the graph.
+            max_depth (int): The maximum number of edges to follow.
+                A negative value leaves the depth unlimited.
 
         Returns:
             List[OWLClass]: The subgraph of the FOLIO ontology.
         """
-        # get the index of the class
-        index = self.iri_to_index.get(self.normalize_iri(iri), None)
-        if index is None:
-            return []
-
-        # get the class
-        owl_class = self.classes[index]
-
-        # initialize the subgraph
-        subgraph = [owl_class]
-
-        # traverse the graph
-        if max_depth != 0:
-            for child_class in owl_class.parent_class_of:
-                subgraph.extend(self.get_subgraph(child_class, max_depth - 1))
-
-        return subgraph
+        return self._walk_class_hierarchy(iri, max_depth, upward=False)
 
     def get_children(
         self, iri: str, max_depth: int = DEFAULT_MAX_DEPTH
     ) -> List[OWLClass]:
         """
-        Get the children of an OWL class in the FOLIO ontology.
+        Get the distinct descendants of an OWL class in depth-first discovery order.
 
         Args:
             iri (str): The IRI of the OWL class to start from.
-            max_depth (int): The maximum depth to traverse the graph.
+            max_depth (int): The maximum number of edges to follow.
+                A negative value leaves the depth unlimited.
 
         Returns:
             List[OWLClass]: The children of the OWL class.
         """
-        return [
-            child for child in self.get_subgraph(iri, max_depth) if child != self[iri]
-        ]
+        return self.get_subgraph(iri, max_depth)[1:]
 
     def get_parents(
         self, iri: str, max_depth: int = DEFAULT_MAX_DEPTH
     ) -> List[OWLClass]:
         """
-        Get the parents of an OWL class in the FOLIO ontology.
+        Get the starting class and its distinct ancestors in depth-first
+        discovery order.
 
         Args:
             iri (str): The IRI of the OWL class to start from.
-            max_depth (int): The maximum depth to traverse the graph.
+            max_depth (int): The maximum number of edges to follow.
+                A negative value leaves the depth unlimited.
 
         Returns:
             List[OWLClass]: The parents of the OWL class.
         """
-        # get the index of the class
-        index = self.iri_to_index.get(self.normalize_iri(iri), None)
-        if index is None:
-            return []
+        return self._walk_class_hierarchy(iri, max_depth, upward=True)
 
-        # get the class
-        owl_class = self.classes[index]
+    def _walk_class_hierarchy(
+        self, iri: str, max_depth: int, *, upward: bool
+    ) -> List[OWLClass]:
+        result: List[OWLClass] = []
+        best_depth: Dict[int, int] = {}
+        pending = [(iri, 0)]
+        unlimited = max_depth < 0
 
-        # initialize the subgraph
-        subgraph = [owl_class]
+        while pending:
+            current, depth = pending.pop()
+            index = self.iri_to_index.get(self.normalize_iri(current))
+            if index is None:
+                continue
 
-        # traverse the graph backwards
-        if max_depth != 0:
-            for parent_class in owl_class.sub_class_of:
-                subgraph.extend(self.get_parents(parent_class, max_depth - 1))
+            # A shorter path can reach more neighbors within the depth limit.
+            previous_depth = best_depth.get(index)
+            if previous_depth is not None and (unlimited or depth >= previous_depth):
+                continue
+            best_depth[index] = depth
+            owl_class = self.classes[index]
+            if previous_depth is None:
+                result.append(owl_class)
+            if depth == max_depth:
+                continue
 
-        return subgraph
+            links = owl_class.sub_class_of if upward else owl_class.parent_class_of
+            pending.extend((link, depth + 1) for link in reversed(links))
+
+        return result
 
     @staticmethod
     @cache
