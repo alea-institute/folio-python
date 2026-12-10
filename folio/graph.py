@@ -156,6 +156,16 @@ DEFAULT_SEARCH_CACHE_SIZE: int = 128
 LOGGER = get_logger(__name__)
 
 
+def _get_ontology(client: httpx.Client, url: str) -> httpx.Response:
+    """Retry an ontology GET after transient transport failures."""
+    for delay in (0.25, 0.5):
+        try:
+            return client.get(url)
+        except (httpx.TimeoutException, httpx.NetworkError, httpx.RemoteProtocolError):
+            time.sleep(delay)
+    return client.get(url)
+
+
 def _store_prefix_cache(
     cache_map: Dict[str, List[OWLClass]], key: str, classes: List[OWLClass]
 ) -> None:
@@ -527,7 +537,7 @@ class FOLIO:
                 LOGGER.info(
                     "Loading ontology from %s/%s/%s", repo_owner, repo_name, repo_branch
                 )
-                response = client.get(url)
+                response = _get_ontology(client, url)
 
                 # Check if the request was successful
                 response.raise_for_status()
@@ -555,7 +565,7 @@ class FOLIO:
             # setup client in context handler and make the request
             with httpx.Client(follow_redirects=True) as client:
                 LOGGER.info("Loading ontology from %s", http_url)
-                response = client.get(http_url)
+                response = _get_ontology(client, http_url)
 
                 # Check if the request was successful
                 response.raise_for_status()
