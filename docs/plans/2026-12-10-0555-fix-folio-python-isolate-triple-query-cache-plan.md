@@ -27,7 +27,7 @@ At `origin/main` commit `64060d5`, the process-wide cache in `folio/graph.py` re
 
 ## Planning Contract
 
-- KTD1. Filter the existing immutable snapshot on each lookup. The old cache already hashed the entire snapshot as part of each key. An uncached scan creates the caller's list directly and leaves query-result lifetime under caller control.
+- KTD1. Give each immutable triple snapshot a bounded cache keyed by field and value. The cache stores matching tuples and each accessor copies them into its own list. Replacing the snapshot replaces its cache. Repeat lookups avoid rescanning the graph or hashing the entire snapshot.
 
 ## Implementation Units
 
@@ -38,6 +38,7 @@ Use `tests/test_structured_query_examples.py` and `folio/graph.py` to cover R1â€
 - For each accessor, use a query with multiple matches, clear its returned list, and check repeated reads against the original order.
 - Append to each accessor's empty result and verify that a repeat lookup returns a fresh empty list.
 - Construct another graph from the same synthetic ontology and verify its results stay intact after modifying a result from the first graph.
+- Refresh the graph from a modified synthetic ontology and repeat an earlier lookup to verify it uses the new snapshot.
 
 ## Verification Contract
 
