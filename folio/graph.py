@@ -796,11 +796,15 @@ class FOLIO(_OntologyState):
                 # add triple
                 self.triples.append((owl_class.iri, "rdfs:comment", child.text))
             elif child.tag == self.get_ns_tag("owl", "deprecated"):
-                # set deprecated
-                owl_class.deprecated = True
-
-                # add triple
-                self.triples.append((owl_class.iri, "owl:deprecated", "true"))
+                # Empty or unrecognized annotations retain the legacy true value.
+                owl_class.deprecated = (child.text or "").strip() not in ("false", "0")
+                self.triples.append(
+                    (
+                        owl_class.iri,
+                        "owl:deprecated",
+                        "true" if owl_class.deprecated else "false",
+                    )
+                )
             elif (
                 child.tag == self.get_ns_tag("skos", "prefLabel")
                 and child.text is not None
