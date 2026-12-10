@@ -1764,7 +1764,7 @@ class FOLIO:
         Args:
             label (str): The label to search for.
             include_alt_labels (bool): Whether to include alternative labels.
-            limit (int): The maximum number of results to return.
+            limit (int): The maximum number of distinct classes to return.
 
         Returns:
             List[Tuple[OWLClass, int | float]]: The list of search results with
@@ -1785,32 +1785,49 @@ class FOLIO:
                 "search extra must be installed to use search functions: pip install folio-python[search]"
             )
 
-        # get search labels
-        if not include_alt_labels:
-            search_labels = tuple(self.label_to_index.keys())
-        else:
-            search_labels = tuple(
-                list(self.label_to_index.keys()) + list(self.alt_label_to_index.keys())
-            )
+        if limit <= 0:
+            return []
 
-        # use basic rapidfuzz convenience function for this
-        results = []
-        seen_classes = set()
-        for search_label, score, _ in self._basic_search(
-            label, search_labels, limit=limit, search_type="string"
-        ):
-            label_classes = self.get_by_label(
-                search_label, include_alt_labels=include_alt_labels
-            )
-            for label_class in label_classes:
-                if label_class.iri not in seen_classes:
+        search_labels = (
+            tuple(chain(self.label_to_index, self.alt_label_to_index))
+            if include_alt_labels
+            else tuple(self.label_to_index)
+        )
+
+        results: list[tuple[OWLClass, int | float, int]] = []
+        seen_classes: set[str] = set()
+        while search_labels:
+            remaining = limit - len(results)
+            hits = self._basic_search(label, search_labels, limit=remaining)
+            for search_label, score, _ in hits:
+                for label_class in self.get_by_label(search_label, include_alt_labels):
+                    if label_class.iri in seen_classes:
+                        continue
                     seen_classes.add(label_class.iri)
-                    results.append((label_class, score))
-
-                if len(results) >= limit:
+                    results.append((label_class, score, len(search_label)))
+                    if len(results) == limit:
+                        break
+                if len(results) == limit:
                     break
 
-        return results
+            if len(results) == limit or len(hits) < remaining:
+                break
+
+            # Discard aliases of classes already returned before filling open slots.
+            search_labels = tuple(
+                search_label
+                for search_label in search_labels
+                if any(
+                    label_class.iri not in seen_classes
+                    for label_class in self.get_by_label(
+                        search_label, include_alt_labels
+                    )
+                )
+            )
+
+        # Apply _basic_search's tie rule across batches as well.
+        results.sort(key=lambda hit: (-hit[1], hit[2]))
+        return [(label_class, score) for label_class, score, _ in results]
 
     def search_by_definition(
         self, definition: str, limit: int = 10
