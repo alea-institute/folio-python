@@ -23,6 +23,7 @@ import time
 import traceback
 from collections import deque
 from collections.abc import Iterable
+from copy import copy
 from dataclasses import replace
 from enum import Enum
 from functools import cache, lru_cache
@@ -238,7 +239,53 @@ def _capture_owl_node(node: lxml.etree._Element) -> OWLNode:
     return OWLNode(tag, tuple(node.attrib.items()), text, node.tail, tuple(children))
 
 
-class FOLIO:
+class _OntologyState:
+    """Fields owned by one parsed ontology, including its derived indexes."""
+
+    def __init__(self) -> None:
+        # initialize the tree and parser
+        self.tree: Optional[lxml.etree._Element] = None
+        self.parser: Optional[lxml.etree.XMLParser] = None
+
+        # ontology data structures
+        self.title: Optional[str] = None
+        self.description: Optional[str] = None
+        self.classes: List[OWLClass] = []
+        self.object_properties: List[OWLObjectProperty] = []
+        self._datatype_properties: tuple[OWLNode, ...] = ()
+        self._annotation_properties: tuple[OWLNode, ...] = ()
+        self._named_individuals: tuple[OWLNode, ...] = ()
+        self._rdf_descriptions: tuple[OWLNode, ...] = ()
+        self.iri_to_index: Dict[str, int] = {}
+        self.iri_to_property_index: Dict[str, int] = {}
+        self.label_to_index: Dict[str, List[int]] = {}
+        self.alt_label_to_index: Dict[str, List[int]] = {}
+        self.property_label_to_index: Dict[str, List[int]] = {}
+        self.class_edges: Dict[str, List[str]] = {}
+        self._set_triple_snapshot(())
+        self._label_trie: Optional[_PrefixTrie] = None
+        self._lowercase_label_trie: Optional[_PrefixTrie] = None
+        self._lowercase_to_original: Dict[str, List[str]] = {}
+        self._prefix_cache: Dict[str, List[OWLClass]] = {}
+        self._ci_prefix_cache: Dict[str, List[OWLClass]] = {}
+        self._prefix_rank_bonus: List[float] = []
+        self._kaos_indices = kaos_search.KaosSearchIndices()
+        self.triples: List[Tuple[str, str, str]] = []
+
+    def _set_triple_snapshot(self, triples: Tuple[Tuple[str, str, str], ...]) -> None:
+        """Replace the triple snapshot and give it a fresh query cache."""
+
+        @lru_cache(maxsize=DEFAULT_SEARCH_CACHE_SIZE)
+        def matching_triples(
+            position: Literal[0, 1, 2], value: str
+        ) -> Tuple[Tuple[str, str, str], ...]:
+            return tuple(triple for triple in triples if triple[position] == value)
+
+        self._cached_triples = triples
+        self._matching_triples = matching_triples
+
+
+class FOLIO(_OntologyState):
     """
     FOLIO (Federated Open Legal Information Ontology) Python library
 
@@ -280,7 +327,7 @@ class FOLIO:
         Returns:
             None
         """
-        # initialize the tree and parser
+        # store the source configuration
         self.source_type: str = source_type
         self.http_url: Optional[str] = http_url
         self.github_repo_owner: str = github_repo_owner
@@ -288,34 +335,7 @@ class FOLIO:
         self.github_repo_branch: str = github_repo_branch
         self.use_cache: bool = use_cache
 
-        # initialize the tree and parser
-        self.tree: Optional[lxml.etree._Element] = None
-        self.parser: Optional[lxml.etree.XMLParser] = None
-
-        # ontology data structures
-        self.title: Optional[str] = None
-        self.description: Optional[str] = None
-        self.classes: List[OWLClass] = []
-        self.object_properties: List[OWLObjectProperty] = []
-        self._datatype_properties: tuple[OWLNode, ...] = ()
-        self._annotation_properties: tuple[OWLNode, ...] = ()
-        self._named_individuals: tuple[OWLNode, ...] = ()
-        self._rdf_descriptions: tuple[OWLNode, ...] = ()
-        self.iri_to_index: Dict[str, int] = {}
-        self.iri_to_property_index: Dict[str, int] = {}
-        self.label_to_index: Dict[str, List[int]] = {}
-        self.alt_label_to_index: Dict[str, List[int]] = {}
-        self.property_label_to_index: Dict[str, List[int]] = {}
-        self.class_edges: Dict[str, List[str]] = {}
-        self._set_triple_snapshot(())
-        self._label_trie: Optional[_PrefixTrie] = None
-        self._lowercase_label_trie: Optional[_PrefixTrie] = None
-        self._lowercase_to_original: Dict[str, List[str]] = {}
-        self._prefix_cache: Dict[str, List[OWLClass]] = {}
-        self._ci_prefix_cache: Dict[str, List[OWLClass]] = {}
-        self._prefix_rank_bonus: List[float] = []
-        self._kaos_indices = kaos_search.KaosSearchIndices()
-        self.triples: List[Tuple[str, str, str]] = []
+        super().__init__()
 
         # load the ontology
         LOGGER.info("Loading FOLIO ontology from %s...", source_type)
@@ -1577,27 +1597,11 @@ class FOLIO:
 
     def refresh(self) -> None:
         """
-        Refresh the FOLIO ontology.
+        Refresh the FOLIO ontology, retaining the live graph if refresh raises.
 
         Returns:
             None
         """
-        # clear the ontology data structures
-        self.title = None
-        self.description = None
-        self.classes.clear()
-        self.iri_to_index.clear()
-        self.label_to_index.clear()
-        self.alt_label_to_index.clear()
-        self.object_properties.clear()
-        self.iri_to_property_index.clear()
-        self.property_label_to_index.clear()
-        self.class_edges.clear()
-        self.triples.clear()
-        self._set_triple_snapshot(())
-        self._kaos_indices.clear()
-        self._prefix_rank_bonus.clear()
-
         # load the ontology
         LOGGER.info("Refreshing FOLIO ontology with use_cache=False...")
         start_time = time.time()
@@ -1615,7 +1619,12 @@ class FOLIO:
         # parse the ontology
         LOGGER.info("Parsing FOLIO ontology...")
         start_time = time.time()
-        self.parse_owl(owl_buffer)
+        # Keep the parser's method dispatch and give it fresh ontology fields.
+        candidate = copy(self)
+        fresh_state = vars(_OntologyState())
+        vars(candidate).update(fresh_state)
+        candidate.parse_owl(owl_buffer)
+        vars(self).update({field: vars(candidate)[field] for field in fresh_state})
         end_time = time.time()
         LOGGER.info("Parsed FOLIO ontology in %.2f seconds", end_time - start_time)
 
@@ -2509,18 +2518,6 @@ class FOLIO:
         return self.get_children(
             FOLIO_TYPE_IRIS[FOLIOTypes.SYSTEM_IDENTIFIERS], max_depth=max_depth
         )
-
-    def _set_triple_snapshot(self, triples: Tuple[Tuple[str, str, str], ...]) -> None:
-        """Replace the triple snapshot and give it a fresh query cache."""
-
-        @lru_cache(maxsize=DEFAULT_SEARCH_CACHE_SIZE)
-        def matching_triples(
-            position: Literal[0, 1, 2], value: str
-        ) -> Tuple[Tuple[str, str, str], ...]:
-            return tuple(triple for triple in triples if triple[position] == value)
-
-        self._cached_triples = triples
-        self._matching_triples = matching_triples
 
     def get_triples_by_subject(self, subject: str) -> List[Tuple[str, str, str]]:
         """
