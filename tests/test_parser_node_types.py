@@ -109,9 +109,41 @@ def test_legacy_contents_with_metadata(local_graph, legacy_graph_snapshot):
         (BASE + "property", "rdfs:label", "Connects"),
         (BASE + "property", "rdfs:domain", BASE + "child"),
         (BASE + "property", "rdfs:range", BASE + "parent"),
+        (BASE + "child", "Connects", BASE + "parent"),
     ]
     assert graph._cached_triples == tuple(graph.triples)
     assert legacy_graph_snapshot(graph) == legacy_graph_snapshot(control)
+
+
+@pytest.mark.parametrize(
+    "preferred_label_node",
+    ["", "<skos:prefLabel>Preferred relation</skos:prefLabel>"],
+    ids=["rdfs-only", "with-preferred-label"],
+)
+def test_find_connections_uses_rdfs_object_property_label(
+    local_graph, preferred_label_node
+):
+    subject = BASE + "child"
+    target = BASE + "parent"
+    property_iri = BASE + "relation"
+    graph = local_graph(
+        LEGACY_NODES
+        + f"""
+        <owl:ObjectProperty rdf:about="{property_iri}">
+            <rdfs:label>Relates</rdfs:label>
+            {preferred_label_node}
+            <rdfs:domain rdf:resource="{subject}"/>
+            <rdfs:domain rdf:resource="{subject}"/>
+            <rdfs:range rdf:resource="{target}"/>
+            <rdfs:range rdf:resource="{target}"/>
+        </owl:ObjectProperty>
+    """
+    )
+
+    assert graph.find_connections(subject, "Relates", target) == [
+        (graph[subject], graph.get_property(property_iri), graph[target])
+    ]
+    assert graph.get_triples_by_predicate("Relates") == [(subject, "Relates", target)]
 
 
 @pytest.mark.parametrize("tag,accessor", NODE_KINDS)

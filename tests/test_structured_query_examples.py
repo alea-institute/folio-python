@@ -145,6 +145,10 @@ EXPECTED_ASSOCIATIONS = {
                 (BASE + "Restate", "rdfs:label", "Estate Planning"),
                 (BASE + "Restate", "skos:definition", "Planning with a trust."),
                 (BASE + "Restate", "rdfs:subClassOf", BASE + "Rtrust"),
+                (BASE + "Restate", "has trustee", BASE + "Rtrustee"),
+                (BASE + "Restate", "has trustee", BASE + "RcoTrustee"),
+                (BASE + "Restate", "has secondary trustee", BASE + "Rtrustee"),
+                (BASE + "Restate", "has secondary trustee", BASE + "RcoTrustee"),
             ],
         ),
         (
@@ -160,7 +164,11 @@ EXPECTED_ASSOCIATIONS = {
             BASE + "RcoTrustee",
             [
                 (BASE + "PhasTrustee", "rdfs:range", BASE + "RcoTrustee"),
+                (BASE + "Rtrust", "has trustee", BASE + "RcoTrustee"),
+                (BASE + "Restate", "has trustee", BASE + "RcoTrustee"),
                 (BASE + "Psecondary", "rdfs:range", BASE + "RcoTrustee"),
+                (BASE + "Rtrust", "has secondary trustee", BASE + "RcoTrustee"),
+                (BASE + "Restate", "has secondary trustee", BASE + "RcoTrustee"),
             ],
         ),
     ],
@@ -216,6 +224,10 @@ def test_triple_accessor_reads_new_snapshot_after_refresh(graph, monkeypatch):
         (subject, "rdfs:label", "Estate Administration"),
         (subject, "skos:definition", "Planning with a trust."),
         (subject, "rdfs:subClassOf", BASE + "Rtrust"),
+        (subject, "has trustee", BASE + "Rtrustee"),
+        (subject, "has trustee", BASE + "RcoTrustee"),
+        (subject, "has secondary trustee", BASE + "Rtrustee"),
+        (subject, "has secondary trustee", BASE + "RcoTrustee"),
     ]
     assert original[0] == (subject, "rdfs:label", "Estate Planning")
 

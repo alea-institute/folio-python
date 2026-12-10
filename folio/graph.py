@@ -1097,14 +1097,12 @@ class FOLIO(_OntologyState):
             else:
                 self.property_label_to_index[owl_property.preferred_label].append(index)
 
-            # Add an edge triple for every domain/range pair to support graph traversal
-            for domain in owl_property.domain:
-                for range_val in owl_property.range:
-                    # This creates a triple that can be used to infer edges between IRIs
-                    # Format: (domain_class, property_label, range_class)
-                    edge_triple = (domain, owl_property.label, range_val)
-                    if edge_triple not in self.triples:
-                        self.triples.append(edge_triple)
+        # Add an edge triple for every domain/range pair to support graph traversal
+        for domain in owl_property.domain:
+            for range_val in owl_property.range:
+                edge_triple = (domain, owl_property.label, range_val)
+                if edge_triple not in self.triples:
+                    self.triples.append(edge_triple)
 
     def parse_owl_ontology(self, node: lxml.etree._Element) -> None:
         """
