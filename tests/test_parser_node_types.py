@@ -71,6 +71,28 @@ def test_class_deprecation_booleans(local_graph, literal, deprecated):
     assert graph.query(deprecated=True) == [owl_class]
 
 
+def test_class_preferred_label_is_queryable_as_a_triple(local_graph):
+    iri = BASE + "class"
+    graph = local_graph(f'''
+        <owl:Class rdf:about="{iri}">
+            <rdfs:label>Class</rdfs:label>
+            <skos:prefLabel>Preferred class</skos:prefLabel>
+            <skos:altLabel>Alias</skos:altLabel>
+        </owl:Class>
+    ''')
+
+    owl_class = graph[iri]
+    assert owl_class is not None
+    assert owl_class.preferred_label == "Preferred class"
+    assert graph.get_by_alt_label("Alias") == [owl_class]
+    assert graph.get_triples_by_predicate("skos:altLabel") == [
+        (iri, "skos:altLabel", "Alias")
+    ]
+    assert graph.get_triples_by_predicate("skos:prefLabel") == [
+        (iri, "skos:prefLabel", "Preferred class")
+    ]
+
+
 def test_legacy_contents_with_metadata(local_graph, legacy_graph_snapshot):
     control = local_graph(LEGACY_NODES)
     graph = local_graph(LEGACY_NODES + METADATA_NODES)
