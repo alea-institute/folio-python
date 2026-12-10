@@ -298,6 +298,15 @@ class OWLClass(BaseModel):
             comment_element.text = self.comment
             owl_class.append(comment_element)
 
+        if self.deprecated:
+            deprecated_element = lxml.etree.SubElement(
+                owl_class, f"{{{NSMAP['owl']}}}deprecated"
+            )
+            deprecated_element.set(
+                f"{{{NSMAP['rdf']}}}datatype", f"{NSMAP['xsd']}boolean"
+            )
+            deprecated_element.text = "true"
+
         # add the note elements
         for note in self.notes:
             note_element = lxml.etree.Element(f"{{{NSMAP['skos']}}}note", nsmap=NSMAP)

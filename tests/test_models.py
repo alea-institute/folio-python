@@ -15,6 +15,7 @@ RDFS = "http://www.w3.org/2000/01/rdf-schema#"
 OWL = "http://www.w3.org/2002/07/owl#"
 SKOS = "http://www.w3.org/2004/02/skos/core#"
 XML = "http://www.w3.org/XML/1998/namespace"
+XSD = "http://www.w3.org/2001/XMLSchema#"
 
 
 @pytest.mark.parametrize(
@@ -178,6 +179,10 @@ def test_xml_preserves_namespaces_values_and_relationships(populated_class):
     assert [node.text for node in root.findall(f"{{{RDFS}}}comment")] == [
         populated_class.comment,
     ]
+    deprecated = root.findall(f"{{{OWL}}}deprecated")
+    assert [(node.get(f"{{{RDF}}}datatype"), node.text) for node in deprecated] == [
+        (f"{XSD}boolean", "true"),
+    ]
     assert [
         node.text for node in root.findall(f"{{{SKOS}}}note")
     ] == populated_class.notes
@@ -189,5 +194,6 @@ def test_xml_omits_absent_optional_annotations():
     assert isinstance(root, lxml.etree._Element)
     assert root.get(f"{{{RDF}}}about") == IRI
     assert root.find(f"{{{RDFS}}}comment") is None
+    assert root.find(f"{{{OWL}}}deprecated") is None
     assert root.find(f"{{{SKOS}}}note") is None
     assert [(child.tag, child.text) for child in root] == [(f"{{{RDFS}}}label", "Road")]
