@@ -1443,7 +1443,7 @@ class FOLIO(_OntologyState):
         return result
 
     @staticmethod
-    @cache
+    @lru_cache(maxsize=DEFAULT_SEARCH_CACHE_SIZE)
     def normalize_iri(iri: str) -> str:
         """
         Normalize an IRI by removing the FOLIO prefix or by handling legacy IRIs.
