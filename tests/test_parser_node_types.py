@@ -40,6 +40,37 @@ NODE_KINDS = (
 )
 
 
+@pytest.mark.parametrize(
+    "literal,deprecated",
+    [
+        ("true", True),
+        ("1", True),
+        ("false", False),
+        ("0", False),
+        ("\n false \t", False),
+        ("", True),
+        ("unknown", True),
+    ],
+)
+def test_class_deprecation_booleans(local_graph, literal, deprecated):
+    iri = BASE + "class"
+    graph = local_graph(f'''
+        <owl:Class rdf:about="{iri}">
+            <rdfs:label>Class</rdfs:label>
+            <owl:deprecated rdf:datatype="{NSMAP["xsd"]}boolean">{literal}</owl:deprecated>
+        </owl:Class>
+    ''')
+    owl_class = graph[iri]
+    assert owl_class is not None
+    assert owl_class.deprecated is deprecated
+    assert graph.triples == [
+        (iri, "rdfs:label", "Class"),
+        (iri, "owl:deprecated", "true" if deprecated else "false"),
+    ]
+    assert graph.query() == ([] if deprecated else [owl_class])
+    assert graph.query(deprecated=True) == [owl_class]
+
+
 def test_legacy_contents_with_metadata(local_graph, legacy_graph_snapshot):
     control = local_graph(LEGACY_NODES)
     graph = local_graph(LEGACY_NODES + METADATA_NODES)
