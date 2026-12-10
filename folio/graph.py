@@ -28,6 +28,7 @@ from enum import Enum
 from functools import cache, lru_cache
 from itertools import chain
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 from typing import Dict, List, Literal, Optional, Protocol, Tuple
 
 # packages
@@ -508,10 +509,19 @@ class FOLIO:
         # create the cache directory if it does not exist
         cache_file_path.parent.mkdir(parents=True, exist_ok=True)
 
-        # write the buffer to the cache file
-        with cache_file_path.open("wt", encoding="utf-8") as output_file:
-            LOGGER.info("Saving to cache: %s", cache_file_path)
-            output_file.write(buffer)
+        staging_file = NamedTemporaryFile(
+            mode="wt", encoding="utf-8", dir=cache_file_path.parent, delete=False
+        )
+        staging_path = Path(staging_file.name)
+        try:
+            with staging_file:
+                staging_file.write(buffer)
+            staging_path.replace(cache_file_path)
+        except BaseException:
+            staging_path.unlink(missing_ok=True)
+            raise
+
+        LOGGER.info("Saved to cache: %s", cache_file_path)
 
     @staticmethod
     def load_owl_github(
