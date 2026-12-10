@@ -38,6 +38,18 @@ class FakeLLM:
         return SimpleNamespace(data=response, metadata={"usage": {"prompt_tokens": 10}})
 
 
+class PausedLLM(FakeLLM):
+    def __init__(self, response):
+        super().__init__(response)
+        self.started = asyncio.Event()
+        self.release = asyncio.Event()
+
+    async def json_async(self, prompt, **kwargs):
+        self.started.set()
+        await self.release.wait()
+        return await super().json_async(prompt, **kwargs)
+
+
 @pytest.fixture
 def graph(local_graph):
     return local_graph(f'''
@@ -210,6 +222,66 @@ async def test_expander_shares_inflight_call():
     results = await asyncio.gather(*(expander.expand("heat", llm) for _ in range(5)))
     assert results == [["A", "B"]] * 5
     assert len(llm.calls) == 1
+
+
+@pytest.mark.asyncio
+async def test_expander_clear_keeps_fresh_result_when_old_call_finishes_last():
+    expander = QueryExpander()
+    old_llm = PausedLLM({"expansions": ["Old term"]})
+    fresh_llm = FakeLLM({"expansions": ["Fresh term"]})
+    old = asyncio.create_task(expander.expand("Heat", old_llm))
+    waiter_started = asyncio.Event()
+
+    async def wait_for_old_call():
+        waiter_started.set()
+        return await expander.expand("heat", fresh_llm)
+
+    waiter = asyncio.create_task(wait_for_old_call())
+    try:
+        await asyncio.wait_for(old_llm.started.wait(), timeout=2)
+        await asyncio.wait_for(waiter_started.wait(), timeout=2)
+        expander.clear()
+        fresh = await asyncio.wait_for(
+            expander.expand_with_outcome(" heat ", fresh_llm), timeout=2
+        )
+        assert (fresh.source, fresh.expansions) == ("llm", ["Fresh term"])
+        assert not old.done()
+        assert not waiter.done()
+    finally:
+        old_llm.release.set()
+        old_result, waiter_result = await asyncio.gather(old, waiter)
+
+    assert old_result == waiter_result == ["Old term"]
+    cached = await expander.expand_with_outcome("heat", llm=None)
+    assert (cached.source, cached.expansions) == ("cache", ["Fresh term"])
+    assert len(old_llm.calls) == len(fresh_llm.calls) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("old_failed", [False, True], ids=["success", "failure"])
+async def test_expander_clear_ignores_old_completion_for_breaker(old_failed):
+    expander = QueryExpander(failure_threshold=1, cooldown_seconds=300)
+    failure = RuntimeError("provider down")
+    old_llm = PausedLLM(failure if old_failed else {"expansions": ["Old term"]})
+    old = asyncio.create_task(expander.expand_with_outcome("heat", old_llm))
+    try:
+        await asyncio.wait_for(old_llm.started.wait(), timeout=2)
+        await expander.expand("before clear", FakeLLM(failure))
+        assert expander.circuit_open
+        expander.clear()
+        assert not expander.circuit_open
+
+        if not old_failed:
+            await expander.expand("after clear", FakeLLM(failure))
+            assert expander.circuit_open
+    finally:
+        old_llm.release.set()
+        outcome = await old
+
+    assert expander.circuit_open is (not old_failed)
+    assert expander.cache_get("heat") is None
+    assert outcome.expansions == ([] if old_failed else ["Old term"])
+    assert outcome.error == ("RuntimeError" if old_failed else None)
 
 
 @pytest.mark.asyncio
