@@ -2812,7 +2812,8 @@ class FOLIO(_OntologyState):
         Args:
             subject_class (str | OWLClass): The subject class IRI or OWLClass instance.
             property_name (str | OWLObjectProperty | None): The property name, IRI, or OWLObjectProperty instance.
-                                                            If None, returns connections with any property.
+                                                            An IRI or instance selects one property.
+                                                            A label or None can match multiple properties.
             object_class (str | OWLClass | None): The object class IRI or OWLClass instance.
                                                   If None, returns connections to any object class.
 
@@ -2827,22 +2828,26 @@ class FOLIO(_OntologyState):
             else self.normalize_iri(subject_class)
         )
 
-        # Get all relevant triples based on what was provided
-        if property_name is not None:
-            if isinstance(property_name, OWLObjectProperty):
-                property_label = property_name.label
-            elif isinstance(property_name, str):
-                # Check if it's an IRI or a label
-                prop = self.get_property(property_name)
-                if prop:
-                    property_label = prop.label
-                else:
-                    # Assume it's a label
-                    property_label = property_name
-            else:
+        property_reference = (
+            property_name.iri
+            if isinstance(property_name, OWLObjectProperty)
+            else property_name
+        )
+        selected_property = None
+        if property_reference is not None:
+            if not isinstance(property_reference, str):
                 raise TypeError("property_name must be a string or OWLObjectProperty")
-        else:
-            property_label = None
+            property_index = self.iri_to_property_index.get(property_reference)
+            selected_property = self.get_property(
+                property_reference if property_index is None else property_index
+            )
+        if isinstance(property_name, OWLObjectProperty) and selected_property is None:
+            return []
+        property_label = (
+            selected_property.label
+            if selected_property is not None
+            else property_reference
+        )
 
         if object_class is not None:
             object_iri = (
@@ -2853,27 +2858,37 @@ class FOLIO(_OntologyState):
         else:
             object_iri = None
 
-        # Find matching triples
+        subject = self[subject_iri]
+        if subject is None:
+            return []
+
         connections = []
-        for triple in self._cached_triples:
-            if triple[0] == subject_iri:
-                if property_label is None or triple[1] == property_label:
-                    if object_iri is None or triple[2] == object_iri:
-                        # Get actual instances
-                        subject = self[triple[0]]
-                        if subject is None:
-                            continue
+        seen: set[tuple[str, str]] = set()
+        for _, label, target_iri in self._matching_triples(0, subject_iri):
+            if property_label is not None and label != property_label:
+                continue
+            if object_iri is not None and target_iri != object_iri:
+                continue
+            target = self[target_iri]
+            if target is None:
+                continue
 
-                        # Find the property by label
-                        properties = self.get_properties_by_label(triple[1])
-                        if not properties:
-                            continue
-
-                        object_class = self[triple[2]]
-                        if object_class is None:
-                            continue
-
-                        connections.append((subject, properties[0], object_class))
+            properties = (
+                [selected_property]
+                if selected_property is not None
+                else self.get_properties_by_label(label)
+            )
+            for prop in properties:
+                connection_key = (prop.iri, target_iri)
+                if (
+                    connection_key in seen
+                    or prop.label != label
+                    or subject_iri not in prop.domain
+                    or target_iri not in prop.range
+                ):
+                    continue
+                seen.add(connection_key)
+                connections.append((subject, prop, target))
 
         return connections
 

@@ -139,7 +139,7 @@ def test_legacy_contents_with_metadata(local_graph, legacy_graph_snapshot):
 
 @pytest.mark.parametrize(
     "preferred_label_node",
-    ["", "<skos:prefLabel>Preferred relation</skos:prefLabel>"],
+    ["", "<skos:prefLabel>Connects</skos:prefLabel>"],
     ids=["rdfs-only", "with-preferred-label"],
 )
 def test_find_connections_uses_rdfs_object_property_label(
@@ -165,7 +165,82 @@ def test_find_connections_uses_rdfs_object_property_label(
     assert graph.find_connections(subject, "Relates", target) == [
         (graph[subject], graph.get_property(property_iri), graph[target])
     ]
+    assert graph.find_connections(subject, "Connects", target) == [
+        (graph[subject], graph.get_property(BASE + "property"), graph[target])
+    ]
     assert graph.get_triples_by_predicate("Relates") == [(subject, "Relates", target)]
+
+
+@pytest.fixture
+def same_labeled_properties(local_graph):
+    def load(shared_edge=False, second_domain="a"):
+        extra_range = f'<rdfs:range rdf:resource="{BASE}b"/>' if shared_edge else ""
+        return local_graph(f"""
+            <owl:Class rdf:about="{BASE}a"><rdfs:label>A</rdfs:label></owl:Class>
+            <owl:Class rdf:about="{BASE}b"><rdfs:label>B</rdfs:label></owl:Class>
+            <owl:Class rdf:about="{BASE}c"><rdfs:label>C</rdfs:label></owl:Class>
+            <owl:ObjectProperty rdf:about="{BASE}relates-b">
+                <rdfs:label>Relates</rdfs:label>
+                <rdfs:domain rdf:resource="{BASE}a"/>
+                <rdfs:range rdf:resource="{BASE}b"/>
+            </owl:ObjectProperty>
+            <owl:ObjectProperty rdf:about="{BASE}relates-c">
+                <rdfs:label>Relates</rdfs:label>
+                <skos:prefLabel>Relates</skos:prefLabel>
+                <rdfs:domain rdf:resource="{BASE}{second_domain}"/>
+                <rdfs:range rdf:resource="{BASE}c"/>
+                {extra_range}
+            </owl:ObjectProperty>
+        """)
+
+    return load
+
+
+@pytest.mark.parametrize("by_object", [False, True], ids=["iri", "object"])
+@pytest.mark.parametrize("target", ["b", "c"])
+def test_find_connections_respects_property_identity(
+    same_labeled_properties, by_object, target
+):
+    graph = same_labeled_properties()
+    property_iri = BASE + "relates-c"
+    owl_property = graph.get_property(property_iri)
+    assert owl_property is not None
+    property_filter = owl_property if by_object else property_iri
+    expected = [(graph[BASE + "a"], owl_property, graph[BASE + "c"])]
+    assert graph.find_connections(BASE + "a", property_filter, BASE + target) == (
+        expected if target == "c" else []
+    )
+
+
+@pytest.mark.parametrize("property_filter", ["Relates", None], ids=["label", "any"])
+@pytest.mark.parametrize("shared_edge", [False, True], ids=["distinct", "shared"])
+def test_find_connections_returns_each_matching_property(
+    same_labeled_properties, property_filter, shared_edge
+):
+    graph = same_labeled_properties(shared_edge=shared_edge)
+    subject = BASE + "a"
+    assert graph.get_triples_by_predicate("Relates") == [
+        (subject, "Relates", BASE + "b"),
+        (subject, "Relates", BASE + "c"),
+    ]
+    relates_b = graph.get_property(BASE + "relates-b")
+    relates_c = graph.get_property(BASE + "relates-c")
+    expected = [(graph[subject], relates_b, graph[BASE + "b"])]
+    if shared_edge:
+        expected.append((graph[subject], relates_c, graph[BASE + "b"]))
+    expected.append((graph[subject], relates_c, graph[BASE + "c"]))
+    assert graph.find_connections(subject, property_filter) == expected
+
+
+def test_find_connections_checks_the_domain_of_same_labeled_properties(
+    same_labeled_properties,
+):
+    graph = same_labeled_properties(shared_edge=True, second_domain="c")
+    subject, target = BASE + "a", BASE + "b"
+    assert graph.find_connections(subject, BASE + "relates-c", target) == []
+    assert graph.find_connections(subject, "Relates", target) == [
+        (graph[subject], graph.get_property(BASE + "relates-b"), graph[target])
+    ]
 
 
 @pytest.mark.parametrize("tag,accessor", NODE_KINDS)
