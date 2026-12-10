@@ -247,6 +247,48 @@ def test_metadata_lifecycle_replaces_snapshots(local_graph, operation):
     assert all(len(getattr(replacement, name)) == 1 for _, name in NODE_KINDS)
 
 
+def test_refresh_replaces_object_properties_and_indexes(local_graph):
+    removed_iri = BASE + "removedProperty"
+    renamed_iri = BASE + "renamedProperty"
+    added_iri = BASE + "addedProperty"
+    graph = local_graph(f'''
+        <owl:ObjectProperty rdf:about="{removed_iri}">
+            <rdfs:label>Removed property</rdfs:label>
+        </owl:ObjectProperty>
+        <owl:ObjectProperty rdf:about="{renamed_iri}">
+            <rdfs:label>Old name</rdfs:label>
+            <skos:prefLabel>Old preferred name</skos:prefLabel>
+        </owl:ObjectProperty>
+    ''')
+    local_graph(f'''
+        <owl:ObjectProperty rdf:about="{renamed_iri}">
+            <rdfs:label>New name</rdfs:label>
+            <skos:prefLabel>New preferred name</skos:prefLabel>
+        </owl:ObjectProperty>
+        <owl:ObjectProperty rdf:about="{added_iri}">
+            <rdfs:label>Added property</rdfs:label>
+        </owl:ObjectProperty>
+    ''')
+    renamed = OWLObjectProperty(
+        iri=renamed_iri, label="New name", preferred_label="New preferred name"
+    )
+    added = OWLObjectProperty(iri=added_iri, label="Added property")
+
+    for _ in range(2):
+        graph.refresh()
+
+        assert graph.get_all_properties() == [renamed, added]
+        assert graph.get_property(removed_iri) is None
+        assert graph.get_property(renamed_iri) == renamed
+        assert graph.get_property(added_iri) == added
+        assert graph.get_properties_by_label("Removed property") == []
+        assert graph.get_properties_by_label("Old name") == []
+        assert graph.get_properties_by_label("Old preferred name") == []
+        assert graph.get_properties_by_label("New name") == [renamed]
+        assert graph.get_properties_by_label("New preferred name") == [renamed]
+        assert graph.get_properties_by_label("Added property") == [added]
+
+
 @pytest.mark.parametrize("operation", ["parse_owl", "refresh"])
 def test_malformed_xml_retains_metadata(local_graph, monkeypatch, operation):
     graph = local_graph(METADATA_NODES)
