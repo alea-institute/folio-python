@@ -2592,11 +2592,15 @@ class FOLIO(_OntologyState):
 
         Control:
             match_mode: "substring" (default), "exact", "regex", or "fuzzy".
-            limit: Maximum results to return (default 20).
+            limit: Maximum results to return (default 20). Zero or a negative
+                value returns an empty list without scanning the graph.
 
         Returns:
             List[OWLClass]: Matching classes in stored iteration order, up to limit.
         """
+        if limit <= 0:
+            return []
+
         import re as _re
 
         # Pre-compute branch set if branch filter specified
@@ -2730,11 +2734,15 @@ class FOLIO(_OntologyState):
 
         Control:
             match_mode: "substring" (default), "exact", "regex", or "fuzzy".
-            limit: Maximum results to return (default 20).
+            limit: Maximum results to return (default 20). Zero or a negative
+                value returns an empty list without scanning the graph.
 
         Returns:
-            List[OWLObjectProperty]: Matching properties.
+            List[OWLObjectProperty]: Matching properties in stored iteration order, up to limit.
         """
+        if limit <= 0:
+            return []
+
         import re as _re
 
         # Normalize IRIs
