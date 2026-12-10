@@ -391,7 +391,7 @@ class FOLIO(_OntologyState):
         repo_name: str = DEFAULT_GITHUB_REPO_NAME,
     ) -> List[str]:
         """
-        List the branches in a GitHub repository.
+        List all branches in a GitHub repository in API order.
 
         For optional authentication, set the GITHUB_TOKEN or GH_TOKEN environment
         variable. A non-empty GITHUB_TOKEN takes precedence over GH_TOKEN.
@@ -403,26 +403,31 @@ class FOLIO(_OntologyState):
         Returns:
             List[str]: A list of branch names in the GitHub repository.
         """
-        # GitHub API endpoint for listing branches
-        url = f"{DEFAULT_GITHUB_API_URL}/repos/{repo_owner}/{repo_name}/branches"
+        endpoint = httpx.URL(
+            f"{DEFAULT_GITHUB_API_URL}/repos/{repo_owner}/{repo_name}/branches"
+        )
 
         headers = {"Accept": "application/vnd.github.v3+json"}
         token = os.getenv("GITHUB_TOKEN") or os.getenv("GH_TOKEN")
         if token:
             headers["Authorization"] = f"Bearer {token}"
 
+        branches: list[str] = []
+        url = endpoint
         try:
-            # setup client in context handler and make the request
             with httpx.Client() as client:
                 LOGGER.info("Listing branches for %s/%s", repo_owner, repo_name)
-                response = client.get(url, headers=headers)
+                while True:
+                    response = client.get(url, headers=headers)
+                    response.raise_for_status()
+                    branches.extend(branch["name"] for branch in response.json())
 
-                # Check if the request was successful
-                response.raise_for_status()
+                    next_link = response.links.get("next")
+                    if next_link is None:
+                        return branches
 
-                # Parse and return the branches
-                branches = response.json()
-                return [branch["name"] for branch in branches]
+                    # GitHub can use a repository ID path in its pagination links.
+                    url = endpoint.copy_with(query=httpx.URL(next_link["url"]).query)
         except httpx.HTTPStatusError as e:
             raise RuntimeError(
                 f"Error listing branches for {repo_owner}/{repo_name}"
