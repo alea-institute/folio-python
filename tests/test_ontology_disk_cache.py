@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from folio import FOLIO, graph
+from folio import FOLIO
 
 
 HTTP_URL = "https://example.org/ontology.owl"
@@ -93,12 +93,13 @@ def test_cache_staging_failure_preserves_entry(
         return stream
 
     def fail_replace(source, destination):
-        assert Path(source).read_bytes() == AFTER.encode("utf-8")
-        assert Path(destination) == entry
+        assert source.read_bytes() == AFTER.encode("utf-8")
+        assert destination == entry
         raise error
 
     if failure == "replace":
-        monkeypatch.setattr(graph.os, "replace", fail_replace)
+        # Python 3.10's pathlib binds os.replace when it is imported.
+        monkeypatch.setattr(Path, "replace", fail_replace)
     else:
         monkeypatch.setattr(io, "open", open_with_fault)
 
@@ -119,14 +120,13 @@ def test_cache_readers_see_complete_replacements_from_overlapping_writers(
     entry = cache_entry(tmp_path, "http", HTTP_URL)
     intermediate = BEFORE.replace("avant", "zwischen")
     FOLIO.save_cache(BEFORE, **options)
-    real_replace = graph.os.replace
+    real_replace = Path.replace
     staged_paths = []
     observed = []
 
-    def replace_while_reading(source, destination):
-        staged = Path(source)
+    def replace_while_reading(staged, destination):
         assert staged.parent == entry.parent
-        assert Path(destination) == entry
+        assert destination == entry
         staged_paths.append(staged)
         observed.append(FOLIO.load_cache(**options))
         if len(staged_paths) == 1:
@@ -134,10 +134,11 @@ def test_cache_readers_see_complete_replacements_from_overlapping_writers(
             assert staged.read_bytes() == AFTER.encode("utf-8")
         else:
             assert staged.read_bytes() == intermediate.encode("utf-8")
-        real_replace(source, destination)
+        replaced = real_replace(staged, destination)
         observed.append(FOLIO.load_cache(**options))
+        return replaced
 
-    monkeypatch.setattr(graph.os, "replace", replace_while_reading)
+    monkeypatch.setattr(Path, "replace", replace_while_reading)
     FOLIO.save_cache(AFTER, **options)
 
     assert len(set(staged_paths)) == 2
