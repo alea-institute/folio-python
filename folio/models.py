@@ -290,6 +290,20 @@ class OWLClass(BaseModel):
             example_element.text = example
             owl_class.append(example_element)
 
+        # add the comment element
+        if self.comment:
+            comment_element = lxml.etree.Element(
+                f"{{{NSMAP['rdfs']}}}comment", nsmap=NSMAP
+            )
+            comment_element.text = self.comment
+            owl_class.append(comment_element)
+
+        # add the note elements
+        for note in self.notes:
+            note_element = lxml.etree.Element(f"{{{NSMAP['skos']}}}note", nsmap=NSMAP)
+            note_element.text = note
+            owl_class.append(note_element)
+
         # return the XML element
         return owl_class
 

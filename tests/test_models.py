@@ -68,7 +68,7 @@ def populated_class():
         parent_class_of=["https://folio.openlegalstandard.org/Rchild"],
         is_defined_by="https://example.org/ontology",
         see_also=["https://example.org/related", "Related text"],
-        comment="A comment",
+        comment="A comment about <roads> & streets.",
         deprecated=True,
         preferred_label="Road",
         alternative_labels=["Street"],
@@ -76,7 +76,7 @@ def populated_class():
         hidden_label="ROAD",
         definition="A route for travel <on land>.",
         examples=["Main Street", "Elm Street"],
-        notes=["Note one", "Note two"],
+        notes=["Note one: <roads>", 'Note two: "roads" & streets > paths'],
         history_note="Historical note",
         editorial_note="Editorial note",
         in_scheme="https://example.org/scheme",
@@ -89,8 +89,11 @@ def populated_class():
 
 def test_json_round_trip_preserves_populated_fields(populated_class):
     encoded = populated_class.to_json()
+    exported = json.loads(encoded)
 
-    assert json.loads(encoded)["translations"] == {"fr": "Rue", "de": "Straße"}
+    assert exported["translations"] == {"fr": "Rue", "de": "Straße"}
+    assert exported["comment"] == populated_class.comment
+    assert exported["notes"] == populated_class.notes
     assert OWLClass.from_json(encoded) == populated_class
 
 
@@ -119,13 +122,13 @@ def test_jsonld_preserves_populated_relationships_and_annotations(populated_clas
         "Related text",
     ]
     expected_annotations = {
-        "rdfs:comment": "A comment",
+        "rdfs:comment": populated_class.comment,
         "owl:deprecated": True,
         "skos:prefLabel": "Road",
         "skos:hiddenLabel": "ROAD",
         "skos:definition": "A route for travel <on land>.",
         "skos:example": ["Main Street", "Elm Street"],
-        "skos:note": ["Note one", "Note two"],
+        "skos:note": populated_class.notes,
         "skos:historyNote": "Historical note",
         "skos:editorialNote": "Editorial note",
         "skos:inScheme": "https://example.org/scheme",
@@ -172,6 +175,12 @@ def test_xml_preserves_namespaces_values_and_relationships(populated_class):
         "Main Street",
         "Elm Street",
     ]
+    assert [node.text for node in root.findall(f"{{{RDFS}}}comment")] == [
+        populated_class.comment,
+    ]
+    assert [
+        node.text for node in root.findall(f"{{{SKOS}}}note")
+    ] == populated_class.notes
 
 
 def test_xml_omits_absent_optional_annotations():
@@ -179,4 +188,6 @@ def test_xml_omits_absent_optional_annotations():
 
     assert isinstance(root, lxml.etree._Element)
     assert root.get(f"{{{RDF}}}about") == IRI
+    assert root.find(f"{{{RDFS}}}comment") is None
+    assert root.find(f"{{{SKOS}}}note") is None
     assert [(child.tag, child.text) for child in root] == [(f"{{{RDFS}}}label", "Road")]
