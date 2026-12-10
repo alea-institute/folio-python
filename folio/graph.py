@@ -307,7 +307,7 @@ class FOLIO:
         self.alt_label_to_index: Dict[str, List[int]] = {}
         self.property_label_to_index: Dict[str, List[int]] = {}
         self.class_edges: Dict[str, List[str]] = {}
-        self._cached_triples: Tuple[Tuple[str, str, str], ...] = ()
+        self._set_triple_snapshot(())
         self._label_trie: Optional[_PrefixTrie] = None
         self._lowercase_label_trie: Optional[_PrefixTrie] = None
         self._lowercase_to_original: Dict[str, List[str]] = {}
@@ -1207,7 +1207,7 @@ class FOLIO:
                     LOGGER.warning("Parent class not found: %s", parent_class)
 
         # freeze triple tuples
-        self._cached_triples = tuple(self.triples)
+        self._set_triple_snapshot(tuple(self.triples))
         self._build_prefix_rank_bonus()
 
         # clear prefix caches (fixes staleness on refresh())
@@ -1593,7 +1593,7 @@ class FOLIO:
         self.property_label_to_index.clear()
         self.class_edges.clear()
         self.triples.clear()
-        self._cached_triples = ()
+        self._set_triple_snapshot(())
         self._kaos_indices.clear()
         self._prefix_rank_bonus.clear()
 
@@ -2509,36 +2509,17 @@ class FOLIO:
             FOLIO_TYPE_IRIS[FOLIOTypes.SYSTEM_IDENTIFIERS], max_depth=max_depth
         )
 
-    @staticmethod
-    @cache
-    def _filter_triples(
-        triples: Tuple[Tuple[str, str, str], ...],
-        value: str,
-        filter_by: str = "predicate",
-    ) -> List[Tuple[str, str, str]]:
-        """
-        Filter triples by predicate.
+    def _set_triple_snapshot(self, triples: Tuple[Tuple[str, str, str], ...]) -> None:
+        """Replace the triple snapshot and give it a fresh query cache."""
 
-        Args:
-            triples (Tuple[Tuple[str, str, str], ...]): The list of triples.
-            value (str): The value to filter by.
-            predicate (str): The predicate to filter by.
+        @lru_cache(maxsize=DEFAULT_SEARCH_CACHE_SIZE)
+        def matching_triples(
+            position: Literal[0, 1, 2], value: str
+        ) -> Tuple[Tuple[str, str, str], ...]:
+            return tuple(triple for triple in triples if triple[position] == value)
 
-        Returns:
-            List[Tuple[str, str, str]]: The filtered list of triples.
-        """
-        if filter_by == "predicate":
-            return [triple for triple in triples if triple[1] == value]
-
-        if filter_by == "subject":
-            return [triple for triple in triples if triple[0] == value]
-
-        if filter_by == "object":
-            return [triple for triple in triples if triple[2] == value]
-
-        raise ValueError(
-            "Invalid filter_by value. Must be 'predicate', 'subject', or 'object'."
-        )
+        self._cached_triples = triples
+        self._matching_triples = matching_triples
 
     def get_triples_by_subject(self, subject: str) -> List[Tuple[str, str, str]]:
         """
@@ -2548,9 +2529,10 @@ class FOLIO:
             subject (str): The subject to filter by.
 
         Returns:
-            List[Tuple[str, str, str]]: The list of triples.
+            List[Tuple[str, str, str]]: A fresh list of matching triples in graph
+                order. Callers can modify the list independently.
         """
-        return self._filter_triples(self._cached_triples, subject, filter_by="subject")
+        return list(self._matching_triples(0, subject))
 
     def get_triples_by_predicate(self, predicate: str) -> List[Tuple[str, str, str]]:
         """
@@ -2560,11 +2542,10 @@ class FOLIO:
             predicate (str): The predicate to filter by.
 
         Returns:
-            List[Tuple[str, str, str]]: The list of triples.
+            List[Tuple[str, str, str]]: A fresh list of matching triples in graph
+                order. Callers can modify the list independently.
         """
-        return self._filter_triples(
-            self._cached_triples, predicate, filter_by="predicate"
-        )
+        return list(self._matching_triples(1, predicate))
 
     def get_triples_by_object(self, obj: str) -> List[Tuple[str, str, str]]:
         """
@@ -2574,9 +2555,10 @@ class FOLIO:
             obj (str): The object to filter by.
 
         Returns:
-            List[Tuple[str, str, str]]: The list of triples.
+            List[Tuple[str, str, str]]: A fresh list of matching triples in graph
+                order. Callers can modify the list independently.
         """
-        return self._filter_triples(self._cached_triples, obj, filter_by="object")
+        return list(self._matching_triples(2, obj))
 
     def query(
         self,
