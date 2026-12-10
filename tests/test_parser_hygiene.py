@@ -4,13 +4,22 @@ import json
 
 import pytest
 
-from folio import FOLIO
+from folio import FOLIO, OWLClass
 
 
 CLASS = "https://folio.openlegalstandard.org/Rchild"
 PARENT = "https://folio.openlegalstandard.org/Rparent"
 MISSING = "https://folio.openlegalstandard.org/Rmissing"
 PROPERTY = "https://folio.openlegalstandard.org/Rproperty"
+
+
+def test_rdfxml_round_trip_preserves_class_deprecation(local_graph):
+    original = OWLClass(iri=CLASS, label="Child", deprecated=True)
+
+    restored = local_graph(original.to_owl_xml())[CLASS]
+
+    assert restored is not None
+    assert restored.deprecated is True
 
 
 def test_sparse_class_text_and_relationships(local_graph):
