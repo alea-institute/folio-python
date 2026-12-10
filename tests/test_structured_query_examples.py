@@ -135,6 +135,91 @@ EXPECTED_ASSOCIATIONS = {
 } | {(BASE + "Rtrust", BASE + "PnoInverse", BASE + "Rtrustee")}
 
 
+@pytest.mark.parametrize(
+    "field,value,expected",
+    [
+        (
+            "subject",
+            BASE + "Restate",
+            [
+                (BASE + "Restate", "rdfs:label", "Estate Planning"),
+                (BASE + "Restate", "skos:definition", "Planning with a trust."),
+                (BASE + "Restate", "rdfs:subClassOf", BASE + "Rtrust"),
+            ],
+        ),
+        (
+            "predicate",
+            "skos:definition",
+            [
+                (BASE + LAW, "skos:definition", "Includes trust law."),
+                (BASE + "Restate", "skos:definition", "Planning with a trust."),
+            ],
+        ),
+        (
+            "object",
+            BASE + "RcoTrustee",
+            [
+                (BASE + "PhasTrustee", "rdfs:range", BASE + "RcoTrustee"),
+                (BASE + "Psecondary", "rdfs:range", BASE + "RcoTrustee"),
+            ],
+        ),
+    ],
+    ids=["subject", "predicate", "object"],
+)
+def test_triple_accessor_returns_independent_ordered_lists(
+    graph, field, value, expected
+):
+    lookup = getattr(graph, f"get_triples_by_{field}")
+    matches = lookup(value)
+    assert matches == expected
+    matches.clear()
+
+    repeated = lookup(value)
+    assert repeated == expected
+    assert repeated is not matches
+
+    second_graph = FOLIO(use_cache=False)
+    other_matches = getattr(second_graph, f"get_triples_by_{field}")(value)
+    assert other_matches == expected
+    assert other_matches is not repeated
+
+
+@pytest.mark.parametrize("field", ["subject", "predicate", "object"])
+def test_triple_accessor_returns_fresh_empty_lists(graph, field):
+    lookup = getattr(graph, f"get_triples_by_{field}")
+    missing = lookup("missing")
+    assert missing == []
+    missing.append(("subject", "predicate", "object"))
+
+    repeated = lookup("missing")
+    assert repeated == []
+    assert repeated is not missing
+
+
+def test_triple_accessor_reads_new_snapshot_after_refresh(graph, monkeypatch):
+    subject = BASE + "Restate"
+    original = graph.get_triples_by_subject(subject)
+    load_original = FOLIO.load_owl
+    monkeypatch.setattr(
+        FOLIO,
+        "load_owl",
+        staticmethod(
+            lambda **kwargs: load_original(**kwargs).replace(
+                "Estate Planning", "Estate Administration"
+            )
+        ),
+    )
+
+    graph.refresh()
+
+    assert graph.get_triples_by_subject(subject) == [
+        (subject, "rdfs:label", "Estate Administration"),
+        (subject, "skos:definition", "Planning with a trust."),
+        (subject, "rdfs:subClassOf", BASE + "Rtrust"),
+    ]
+    assert original[0] == (subject, "rdfs:label", "Estate Planning")
+
+
 def test_recipe_import_does_not_construct_graph(monkeypatch):
     def fail(*args, **kwargs):
         pytest.fail("Importing recipes must not construct a graph")
