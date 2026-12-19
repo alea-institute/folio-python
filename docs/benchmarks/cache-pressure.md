@@ -56,7 +56,7 @@ the regression checks for absent, relative, and additional inherited paths.
 ## Run sustained pressure
 
 ```bash
-uv run --frozen pytest tests/test_cache_pressure.py -m cache_pressure --run-cache-pressure --no-cov --benchmark-json=/tmp/fp6-cache-pressure-raw.json
+uv run --frozen pytest tests/test_cache_pressure.py -m cache_pressure --run-cache-pressure --no-cov --benchmark-json=/tmp/cache-pressure-raw.json
 ```
 
 For one scenario:
@@ -129,15 +129,9 @@ after failures; a tracing session owned by someone else is left running.
 
 ## Public evidence
 
-The historical PR #24 record is
-[`fp-2-cache-pressure.json`](../plans/evidence/fp-2-cache-pressure.json), measured
-at its recorded revision `58c53690a798c7b4378ea062f80d3d2e439b88df`.
-Current restoration results are recorded separately in
-[`fp-6-cache-pressure.md`](../plans/evidence/fp-6-cache-pressure.md) and
-[`fp-6-cache-pressure.json`](../plans/evidence/fp-6-cache-pressure.json).
-Each JSON record identifies its tested revision, interpreter and tool versions,
-and all three completed scenarios. Raw pytest-benchmark JSON includes host metadata and must remain
-temporary. Extract only the harness's explicit report fields and public version
+The repository does not keep sustained-run records. The earlier fp-2 and fp-6
+records remain in PR #32's commit history. Raw pytest-benchmark JSON includes
+host metadata and must remain temporary. Extract only the harness's explicit report fields and public version
 identifiers when preparing an evidence record:
 
 ```bash
@@ -148,7 +142,7 @@ import platform
 import subprocess
 from pathlib import Path
 
-raw = json.loads(Path('/tmp/fp6-cache-pressure-raw.json').read_text())
+raw = json.loads(Path('/tmp/cache-pressure-raw.json').read_text())
 scenarios = [b['extra_info']['cache_pressure'] for b in raw['benchmarks']]
 assert {r['scenario'] for r in scenarios} == {
     'prefix-sensitive', 'prefix-insensitive', 'fuzzy-mixed'

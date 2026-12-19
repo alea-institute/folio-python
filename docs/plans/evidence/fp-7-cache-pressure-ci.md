@@ -137,3 +137,7 @@ recorded in the implementation plan. This is a controller context dependency.
 No owner-only decision or held release/change was introduced. There is no
 frontend change, so browser screenshots do not apply. All commits remain local;
 the clone has no remote, and none was added or sought.
+
+On 2026-12-19 the branch merged current `main` and dropped the fp-2/fp-6 plans
+and measurement records, which duplicated this plan and receipt. They remain in
+PR #32's commit history.
