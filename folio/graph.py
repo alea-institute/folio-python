@@ -23,10 +23,13 @@ import time
 import traceback
 from collections import deque
 from collections.abc import Iterable
+from copy import copy
+from dataclasses import replace
 from enum import Enum
 from functools import cache, lru_cache
 from itertools import chain
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 from typing import Dict, List, Literal, Optional, Protocol, Tuple
 
 # packages
@@ -58,7 +61,7 @@ from folio.expansion import (
 from folio.iri import MAX_IRI_ATTEMPTS, generate_iri
 from folio import kaos_search
 from folio.logger import get_logger
-from folio.models import OWLClass, OWLObjectProperty, NSMAP
+from folio.models import OWLClass, OWLNode, OWLObjectProperty, NSMAP
 
 
 class FOLIOTypes(Enum):
@@ -155,6 +158,16 @@ DEFAULT_SEARCH_CACHE_SIZE: int = 128
 LOGGER = get_logger(__name__)
 
 
+def _get_ontology(client: httpx.Client, url: str) -> httpx.Response:
+    """Retry an ontology GET after transient transport failures."""
+    for delay in (0.25, 0.5):
+        try:
+            return client.get(url)
+        except (httpx.TimeoutException, httpx.NetworkError, httpx.RemoteProtocolError):
+            time.sleep(delay)
+    return client.get(url)
+
+
 def _store_prefix_cache(
     cache_map: Dict[str, List[OWLClass]], key: str, classes: List[OWLClass]
 ) -> None:
@@ -205,7 +218,74 @@ LLMSearchResult = Tuple[OWLClass, int | float] | Tuple[OWLClass, int | float, st
 
 
 # pylint: disable=too-many-instance-attributes
-class FOLIO:
+def _capture_owl_node(node: lxml.etree._Element) -> OWLNode:
+    """Copy element values without retaining or changing the source XML tree."""
+    tag = node.tag
+    assert isinstance(tag, str)
+    text = node.text
+    children: list[OWLNode] = []
+    for child in node:
+        if isinstance(child.tag, str):
+            children.append(_capture_owl_node(child))
+        elif child.tail is not None:
+            # Omit non-elements, but keep their following mixed-content text.
+            if children:
+                previous = children[-1]
+                children[-1] = replace(
+                    previous, tail=(previous.tail or "") + child.tail
+                )
+            else:
+                text = (text or "") + child.tail
+    return OWLNode(tag, tuple(node.attrib.items()), text, node.tail, tuple(children))
+
+
+class _OntologyState:
+    """Fields owned by one parsed ontology, including its derived indexes."""
+
+    def __init__(self) -> None:
+        # initialize the tree and parser
+        self.tree: Optional[lxml.etree._Element] = None
+        self.parser: Optional[lxml.etree.XMLParser] = None
+
+        # ontology data structures
+        self.title: Optional[str] = None
+        self.description: Optional[str] = None
+        self.classes: List[OWLClass] = []
+        self.object_properties: List[OWLObjectProperty] = []
+        self._datatype_properties: tuple[OWLNode, ...] = ()
+        self._annotation_properties: tuple[OWLNode, ...] = ()
+        self._named_individuals: tuple[OWLNode, ...] = ()
+        self._rdf_descriptions: tuple[OWLNode, ...] = ()
+        self.iri_to_index: Dict[str, int] = {}
+        self.iri_to_property_index: Dict[str, int] = {}
+        self.label_to_index: Dict[str, List[int]] = {}
+        self.alt_label_to_index: Dict[str, List[int]] = {}
+        self.property_label_to_index: Dict[str, List[int]] = {}
+        self.class_edges: Dict[str, List[str]] = {}
+        self._set_triple_snapshot(())
+        self._label_trie: Optional[_PrefixTrie] = None
+        self._lowercase_label_trie: Optional[_PrefixTrie] = None
+        self._lowercase_to_original: Dict[str, List[str]] = {}
+        self._prefix_cache: Dict[str, List[OWLClass]] = {}
+        self._ci_prefix_cache: Dict[str, List[OWLClass]] = {}
+        self._prefix_rank_bonus: List[float] = []
+        self._kaos_indices = kaos_search.KaosSearchIndices()
+        self.triples: List[Tuple[str, str, str]] = []
+
+    def _set_triple_snapshot(self, triples: Tuple[Tuple[str, str, str], ...]) -> None:
+        """Replace the triple snapshot and give it a fresh query cache."""
+
+        @lru_cache(maxsize=DEFAULT_SEARCH_CACHE_SIZE)
+        def matching_triples(
+            position: Literal[0, 1, 2], value: str
+        ) -> Tuple[Tuple[str, str, str], ...]:
+            return tuple(triple for triple in triples if triple[position] == value)
+
+        self._cached_triples = triples
+        self._matching_triples = matching_triples
+
+
+class FOLIO(_OntologyState):
     """
     FOLIO (Federated Open Legal Information Ontology) Python library
 
@@ -247,7 +327,7 @@ class FOLIO:
         Returns:
             None
         """
-        # initialize the tree and parser
+        # store the source configuration
         self.source_type: str = source_type
         self.http_url: Optional[str] = http_url
         self.github_repo_owner: str = github_repo_owner
@@ -255,30 +335,7 @@ class FOLIO:
         self.github_repo_branch: str = github_repo_branch
         self.use_cache: bool = use_cache
 
-        # initialize the tree and parser
-        self.tree: Optional[lxml.etree._Element] = None
-        self.parser: Optional[lxml.etree.XMLParser] = None
-
-        # ontology data structures
-        self.title: Optional[str] = None
-        self.description: Optional[str] = None
-        self.classes: List[OWLClass] = []
-        self.object_properties: List[OWLObjectProperty] = []
-        self.iri_to_index: Dict[str, int] = {}
-        self.iri_to_property_index: Dict[str, int] = {}
-        self.label_to_index: Dict[str, List[int]] = {}
-        self.alt_label_to_index: Dict[str, List[int]] = {}
-        self.property_label_to_index: Dict[str, List[int]] = {}
-        self.class_edges: Dict[str, List[str]] = {}
-        self._cached_triples: Tuple[Tuple[str, str, str], ...] = ()
-        self._label_trie: Optional[_PrefixTrie] = None
-        self._lowercase_label_trie: Optional[_PrefixTrie] = None
-        self._lowercase_to_original: Dict[str, List[str]] = {}
-        self._prefix_cache: Dict[str, List[OWLClass]] = {}
-        self._ci_prefix_cache: Dict[str, List[OWLClass]] = {}
-        self._prefix_rank_bonus: List[float] = []
-        self._kaos_indices = kaos_search.KaosSearchIndices()
-        self.triples: List[Tuple[str, str, str]] = []
+        super().__init__()
 
         # load the ontology
         LOGGER.info("Loading FOLIO ontology from %s...", source_type)
@@ -334,7 +391,7 @@ class FOLIO:
         repo_name: str = DEFAULT_GITHUB_REPO_NAME,
     ) -> List[str]:
         """
-        List the branches in a GitHub repository.
+        List all branches in a GitHub repository in API order.
 
         For optional authentication, set the GITHUB_TOKEN or GH_TOKEN environment
         variable. A non-empty GITHUB_TOKEN takes precedence over GH_TOKEN.
@@ -346,26 +403,31 @@ class FOLIO:
         Returns:
             List[str]: A list of branch names in the GitHub repository.
         """
-        # GitHub API endpoint for listing branches
-        url = f"{DEFAULT_GITHUB_API_URL}/repos/{repo_owner}/{repo_name}/branches"
+        endpoint = httpx.URL(
+            f"{DEFAULT_GITHUB_API_URL}/repos/{repo_owner}/{repo_name}/branches"
+        )
 
         headers = {"Accept": "application/vnd.github.v3+json"}
         token = os.getenv("GITHUB_TOKEN") or os.getenv("GH_TOKEN")
         if token:
             headers["Authorization"] = f"Bearer {token}"
 
+        branches: list[str] = []
+        url = endpoint
         try:
-            # setup client in context handler and make the request
             with httpx.Client() as client:
                 LOGGER.info("Listing branches for %s/%s", repo_owner, repo_name)
-                response = client.get(url, headers=headers)
+                while True:
+                    response = client.get(url, headers=headers)
+                    response.raise_for_status()
+                    branches.extend(branch["name"] for branch in response.json())
 
-                # Check if the request was successful
-                response.raise_for_status()
+                    next_link = response.links.get("next")
+                    if next_link is None:
+                        return branches
 
-                # Parse and return the branches
-                branches = response.json()
-                return [branch["name"] for branch in branches]
+                    # GitHub can use a repository ID path in its pagination links.
+                    url = endpoint.copy_with(query=httpx.URL(next_link["url"]).query)
         except httpx.HTTPStatusError as e:
             raise RuntimeError(
                 f"Error listing branches for {repo_owner}/{repo_name}"
@@ -472,10 +534,19 @@ class FOLIO:
         # create the cache directory if it does not exist
         cache_file_path.parent.mkdir(parents=True, exist_ok=True)
 
-        # write the buffer to the cache file
-        with cache_file_path.open("wt", encoding="utf-8") as output_file:
-            LOGGER.info("Saving to cache: %s", cache_file_path)
-            output_file.write(buffer)
+        staging_file = NamedTemporaryFile(
+            mode="wt", encoding="utf-8", dir=cache_file_path.parent, delete=False
+        )
+        staging_path = Path(staging_file.name)
+        try:
+            with staging_file:
+                staging_file.write(buffer)
+            staging_path.replace(cache_file_path)
+        except BaseException:
+            staging_path.unlink(missing_ok=True)
+            raise
+
+        LOGGER.info("Saved to cache: %s", cache_file_path)
 
     @staticmethod
     def load_owl_github(
@@ -501,7 +572,7 @@ class FOLIO:
                 LOGGER.info(
                     "Loading ontology from %s/%s/%s", repo_owner, repo_name, repo_branch
                 )
-                response = client.get(url)
+                response = _get_ontology(client, url)
 
                 # Check if the request was successful
                 response.raise_for_status()
@@ -529,7 +600,7 @@ class FOLIO:
             # setup client in context handler and make the request
             with httpx.Client(follow_redirects=True) as client:
                 LOGGER.info("Loading ontology from %s", http_url)
-                response = client.get(http_url)
+                response = _get_ontology(client, http_url)
 
                 # Check if the request was successful
                 response.raise_for_status()
@@ -730,11 +801,15 @@ class FOLIO:
                 # add triple
                 self.triples.append((owl_class.iri, "rdfs:comment", child.text))
             elif child.tag == self.get_ns_tag("owl", "deprecated"):
-                # set deprecated
-                owl_class.deprecated = True
-
-                # add triple
-                self.triples.append((owl_class.iri, "owl:deprecated", "true"))
+                # Empty or unrecognized annotations retain the legacy true value.
+                owl_class.deprecated = (child.text or "").strip() not in ("false", "0")
+                self.triples.append(
+                    (
+                        owl_class.iri,
+                        "owl:deprecated",
+                        "true" if owl_class.deprecated else "false",
+                    )
+                )
             elif (
                 child.tag == self.get_ns_tag("skos", "prefLabel")
                 and child.text is not None
@@ -743,6 +818,7 @@ class FOLIO:
                 owl_class.preferred_label = child.text
 
                 # add triple
+                self.triples.append((owl_class.iri, "skos:prefLabel", child.text))
             elif (
                 child.tag == self.get_ns_tag("skos", "altLabel")
                 and child.text is not None
@@ -1027,14 +1103,12 @@ class FOLIO:
             else:
                 self.property_label_to_index[owl_property.preferred_label].append(index)
 
-            # Add an edge triple for every domain/range pair to support graph traversal
-            for domain in owl_property.domain:
-                for range_val in owl_property.range:
-                    # This creates a triple that can be used to infer edges between IRIs
-                    # Format: (domain_class, property_label, range_class)
-                    edge_triple = (domain, owl_property.label, range_val)
-                    if edge_triple not in self.triples:
-                        self.triples.append(edge_triple)
+        # Add an edge triple for every domain/range pair to support graph traversal
+        for domain in owl_property.domain:
+            for range_val in owl_property.range:
+                edge_triple = (domain, owl_property.label, range_val)
+                if edge_triple not in self.triples:
+                    self.triples.append(edge_triple)
 
     def parse_owl_ontology(self, node: lxml.etree._Element) -> None:
         """
@@ -1052,9 +1126,34 @@ class FOLIO:
             elif child.tag == self.get_ns_tag("dc", "description"):
                 self.description = child.text
 
+    @property
+    def datatype_properties(self) -> tuple[OWLNode, ...]:
+        """Read-only snapshots of root owl:DatatypeProperty declarations, in order."""
+        return self._datatype_properties
+
+    @property
+    def annotation_properties(self) -> tuple[OWLNode, ...]:
+        """Read-only snapshots of root owl:AnnotationProperty declarations, in order."""
+        return self._annotation_properties
+
+    @property
+    def named_individuals(self) -> tuple[OWLNode, ...]:
+        """Read-only snapshots of root owl:NamedIndividual declarations, in order."""
+        return self._named_individuals
+
+    @property
+    def rdf_descriptions(self) -> tuple[OWLNode, ...]:
+        """Read-only snapshots of root rdf:Description declarations, in order."""
+        return self._rdf_descriptions
+
     def parse_node(self, node: lxml.etree._Element) -> None:
         """
         Parse a node in the FOLIO ontology.
+
+        Datatype/annotation properties, named individuals and RDF descriptions
+        append detached OWLNode records to their respective collections. Their
+        nested elements remain structural data, separate from classes, object
+        properties, indexes and triples.
 
         Switch on these types:
             - owl:Class
@@ -1078,17 +1177,13 @@ class FOLIO:
         elif node.tag == self.get_ns_tag("owl", "ObjectProperty"):
             self.parse_owl_object_property(node)
         elif node.tag == self.get_ns_tag("owl", "DatatypeProperty"):
-            # TODO: parse datatype property
-            pass
+            self._datatype_properties += (_capture_owl_node(node),)
         elif node.tag == self.get_ns_tag("owl", "AnnotationProperty"):
-            # TODO: parse annotation property
-            pass
+            self._annotation_properties += (_capture_owl_node(node),)
         elif node.tag == self.get_ns_tag("owl", "NamedIndividual"):
-            # TODO: parse named individual
-            pass
+            self._named_individuals += (_capture_owl_node(node),)
         elif node.tag == self.get_ns_tag("rdf", "Description"):
-            # TODO: parse rdf description
-            pass
+            self._rdf_descriptions += (_capture_owl_node(node),)
         else:
             LOGGER.debug("Unknown node type: %s", node.tag)
 
@@ -1109,6 +1204,13 @@ class FOLIO:
 
         # parse the buffer into a tree
         self.tree = lxml.etree.fromstring(buffer, parser=self.parser)
+
+        # Replace metadata only after valid XML is available. Held tuples remain
+        # snapshots across reparses, refreshes and direct parse_node() calls.
+        self._datatype_properties = ()
+        self._annotation_properties = ()
+        self._named_individuals = ()
+        self._rdf_descriptions = ()
 
         # parse node types
         for node in self.tree.iterchildren():
@@ -1133,7 +1235,7 @@ class FOLIO:
                     LOGGER.warning("Parent class not found: %s", parent_class)
 
         # freeze triple tuples
-        self._cached_triples = tuple(self.triples)
+        self._set_triple_snapshot(tuple(self.triples))
         self._build_prefix_rank_bonus()
 
         # clear prefix caches (fixes staleness on refresh())
@@ -1268,83 +1370,84 @@ class FOLIO:
         self, iri: str, max_depth: int = DEFAULT_MAX_DEPTH
     ) -> List[OWLClass]:
         """
-        Recursive function to get the subgraph of the FOLIO ontology.
+        Get the starting class and its distinct descendants in depth-first
+        discovery order.
 
         Args:
             iri (str): The IRI of the OWL class to start from.
-            max_depth (int): The maximum depth to traverse the graph.
+            max_depth (int): The maximum number of edges to follow.
+                A negative value leaves the depth unlimited.
 
         Returns:
             List[OWLClass]: The subgraph of the FOLIO ontology.
         """
-        # get the index of the class
-        index = self.iri_to_index.get(self.normalize_iri(iri), None)
-        if index is None:
-            return []
-
-        # get the class
-        owl_class = self.classes[index]
-
-        # initialize the subgraph
-        subgraph = [owl_class]
-
-        # traverse the graph
-        if max_depth != 0:
-            for child_class in owl_class.parent_class_of:
-                subgraph.extend(self.get_subgraph(child_class, max_depth - 1))
-
-        return subgraph
+        return self._walk_class_hierarchy(iri, max_depth, upward=False)
 
     def get_children(
         self, iri: str, max_depth: int = DEFAULT_MAX_DEPTH
     ) -> List[OWLClass]:
         """
-        Get the children of an OWL class in the FOLIO ontology.
+        Get the distinct descendants of an OWL class in depth-first discovery order.
 
         Args:
             iri (str): The IRI of the OWL class to start from.
-            max_depth (int): The maximum depth to traverse the graph.
+            max_depth (int): The maximum number of edges to follow.
+                A negative value leaves the depth unlimited.
 
         Returns:
             List[OWLClass]: The children of the OWL class.
         """
-        return [
-            child for child in self.get_subgraph(iri, max_depth) if child != self[iri]
-        ]
+        return self.get_subgraph(iri, max_depth)[1:]
 
     def get_parents(
         self, iri: str, max_depth: int = DEFAULT_MAX_DEPTH
     ) -> List[OWLClass]:
         """
-        Get the parents of an OWL class in the FOLIO ontology.
+        Get the starting class and its distinct ancestors in depth-first
+        discovery order.
 
         Args:
             iri (str): The IRI of the OWL class to start from.
-            max_depth (int): The maximum depth to traverse the graph.
+            max_depth (int): The maximum number of edges to follow.
+                A negative value leaves the depth unlimited.
 
         Returns:
             List[OWLClass]: The parents of the OWL class.
         """
-        # get the index of the class
-        index = self.iri_to_index.get(self.normalize_iri(iri), None)
-        if index is None:
-            return []
+        return self._walk_class_hierarchy(iri, max_depth, upward=True)
 
-        # get the class
-        owl_class = self.classes[index]
+    def _walk_class_hierarchy(
+        self, iri: str, max_depth: int, *, upward: bool
+    ) -> List[OWLClass]:
+        result: List[OWLClass] = []
+        best_depth: Dict[int, int] = {}
+        pending = [(iri, 0)]
+        unlimited = max_depth < 0
 
-        # initialize the subgraph
-        subgraph = [owl_class]
+        while pending:
+            current, depth = pending.pop()
+            index = self.iri_to_index.get(self.normalize_iri(current))
+            if index is None:
+                continue
 
-        # traverse the graph backwards
-        if max_depth != 0:
-            for parent_class in owl_class.sub_class_of:
-                subgraph.extend(self.get_parents(parent_class, max_depth - 1))
+            # A shorter path can reach more neighbors within the depth limit.
+            previous_depth = best_depth.get(index)
+            if previous_depth is not None and (unlimited or depth >= previous_depth):
+                continue
+            best_depth[index] = depth
+            owl_class = self.classes[index]
+            if previous_depth is None:
+                result.append(owl_class)
+            if depth == max_depth:
+                continue
 
-        return subgraph
+            links = owl_class.sub_class_of if upward else owl_class.parent_class_of
+            pending.extend((link, depth + 1) for link in reversed(links))
+
+        return result
 
     @staticmethod
-    @cache
+    @lru_cache(maxsize=DEFAULT_SEARCH_CACHE_SIZE)
     def normalize_iri(iri: str) -> str:
         """
         Normalize an IRI by removing the FOLIO prefix or by handling legacy IRIs.
@@ -1502,24 +1605,11 @@ class FOLIO:
 
     def refresh(self) -> None:
         """
-        Refresh the FOLIO ontology.
+        Refresh the FOLIO ontology, retaining the live graph if refresh raises.
 
         Returns:
             None
         """
-        # clear the ontology data structures
-        self.title = None
-        self.description = None
-        self.classes.clear()
-        self.iri_to_index.clear()
-        self.label_to_index.clear()
-        self.alt_label_to_index.clear()
-        self.class_edges.clear()
-        self.triples.clear()
-        self._cached_triples = ()
-        self._kaos_indices.clear()
-        self._prefix_rank_bonus.clear()
-
         # load the ontology
         LOGGER.info("Refreshing FOLIO ontology with use_cache=False...")
         start_time = time.time()
@@ -1537,7 +1627,12 @@ class FOLIO:
         # parse the ontology
         LOGGER.info("Parsing FOLIO ontology...")
         start_time = time.time()
-        self.parse_owl(owl_buffer)
+        # Keep the parser's method dispatch and give it fresh ontology fields.
+        candidate = copy(self)
+        fresh_state = vars(_OntologyState())
+        vars(candidate).update(fresh_state)
+        candidate.parse_owl(owl_buffer)
+        vars(self).update({field: vars(candidate)[field] for field in fresh_state})
         end_time = time.time()
         LOGGER.info("Parsed FOLIO ontology in %.2f seconds", end_time - start_time)
 
@@ -1687,7 +1782,7 @@ class FOLIO:
         Args:
             label (str): The label to search for.
             include_alt_labels (bool): Whether to include alternative labels.
-            limit (int): The maximum number of results to return.
+            limit (int): The maximum number of distinct classes to return.
 
         Returns:
             List[Tuple[OWLClass, int | float]]: The list of search results with
@@ -1708,32 +1803,49 @@ class FOLIO:
                 "search extra must be installed to use search functions: pip install folio-python[search]"
             )
 
-        # get search labels
-        if not include_alt_labels:
-            search_labels = tuple(self.label_to_index.keys())
-        else:
-            search_labels = tuple(
-                list(self.label_to_index.keys()) + list(self.alt_label_to_index.keys())
-            )
+        if limit <= 0:
+            return []
 
-        # use basic rapidfuzz convenience function for this
-        results = []
-        seen_classes = set()
-        for search_label, score, _ in self._basic_search(
-            label, search_labels, limit=limit, search_type="string"
-        ):
-            label_classes = self.get_by_label(
-                search_label, include_alt_labels=include_alt_labels
-            )
-            for label_class in label_classes:
-                if label_class.iri not in seen_classes:
+        search_labels = (
+            tuple(chain(self.label_to_index, self.alt_label_to_index))
+            if include_alt_labels
+            else tuple(self.label_to_index)
+        )
+
+        results: list[tuple[OWLClass, int | float, int]] = []
+        seen_classes: set[str] = set()
+        while search_labels:
+            remaining = limit - len(results)
+            hits = self._basic_search(label, search_labels, limit=remaining)
+            for search_label, score, _ in hits:
+                for label_class in self.get_by_label(search_label, include_alt_labels):
+                    if label_class.iri in seen_classes:
+                        continue
                     seen_classes.add(label_class.iri)
-                    results.append((label_class, score))
-
-                if len(results) >= limit:
+                    results.append((label_class, score, len(search_label)))
+                    if len(results) == limit:
+                        break
+                if len(results) == limit:
                     break
 
-        return results
+            if len(results) == limit or len(hits) < remaining:
+                break
+
+            # Discard aliases of classes already returned before filling open slots.
+            search_labels = tuple(
+                search_label
+                for search_label in search_labels
+                if any(
+                    label_class.iri not in seen_classes
+                    for label_class in self.get_by_label(
+                        search_label, include_alt_labels
+                    )
+                )
+            )
+
+        # Apply _basic_search's tie rule across batches as well.
+        results.sort(key=lambda hit: (-hit[1], hit[2]))
+        return [(label_class, score) for label_class, score, _ in results]
 
     def search_by_definition(
         self, definition: str, limit: int = 10
@@ -2415,37 +2527,6 @@ class FOLIO:
             FOLIO_TYPE_IRIS[FOLIOTypes.SYSTEM_IDENTIFIERS], max_depth=max_depth
         )
 
-    @staticmethod
-    @cache
-    def _filter_triples(
-        triples: Tuple[Tuple[str, str, str], ...],
-        value: str,
-        filter_by: str = "predicate",
-    ) -> List[Tuple[str, str, str]]:
-        """
-        Filter triples by predicate.
-
-        Args:
-            triples (Tuple[Tuple[str, str, str], ...]): The list of triples.
-            value (str): The value to filter by.
-            predicate (str): The predicate to filter by.
-
-        Returns:
-            List[Tuple[str, str, str]]: The filtered list of triples.
-        """
-        if filter_by == "predicate":
-            return [triple for triple in triples if triple[1] == value]
-
-        if filter_by == "subject":
-            return [triple for triple in triples if triple[0] == value]
-
-        if filter_by == "object":
-            return [triple for triple in triples if triple[2] == value]
-
-        raise ValueError(
-            "Invalid filter_by value. Must be 'predicate', 'subject', or 'object'."
-        )
-
     def get_triples_by_subject(self, subject: str) -> List[Tuple[str, str, str]]:
         """
         Get triples by subject.
@@ -2454,9 +2535,10 @@ class FOLIO:
             subject (str): The subject to filter by.
 
         Returns:
-            List[Tuple[str, str, str]]: The list of triples.
+            List[Tuple[str, str, str]]: A fresh list of matching triples in graph
+                order. Callers can modify the list independently.
         """
-        return self._filter_triples(self._cached_triples, subject, filter_by="subject")
+        return list(self._matching_triples(0, subject))
 
     def get_triples_by_predicate(self, predicate: str) -> List[Tuple[str, str, str]]:
         """
@@ -2466,11 +2548,10 @@ class FOLIO:
             predicate (str): The predicate to filter by.
 
         Returns:
-            List[Tuple[str, str, str]]: The list of triples.
+            List[Tuple[str, str, str]]: A fresh list of matching triples in graph
+                order. Callers can modify the list independently.
         """
-        return self._filter_triples(
-            self._cached_triples, predicate, filter_by="predicate"
-        )
+        return list(self._matching_triples(1, predicate))
 
     def get_triples_by_object(self, obj: str) -> List[Tuple[str, str, str]]:
         """
@@ -2480,9 +2561,10 @@ class FOLIO:
             obj (str): The object to filter by.
 
         Returns:
-            List[Tuple[str, str, str]]: The list of triples.
+            List[Tuple[str, str, str]]: A fresh list of matching triples in graph
+                order. Callers can modify the list independently.
         """
-        return self._filter_triples(self._cached_triples, obj, filter_by="object")
+        return list(self._matching_triples(2, obj))
 
     def query(
         self,
@@ -2518,11 +2600,15 @@ class FOLIO:
 
         Control:
             match_mode: "substring" (default), "exact", "regex", or "fuzzy".
-            limit: Maximum results to return (default 20).
+            limit: Maximum results to return (default 20). Zero or a negative
+                value returns an empty list without scanning the graph.
 
         Returns:
             List[OWLClass]: Matching classes in stored iteration order, up to limit.
         """
+        if limit <= 0:
+            return []
+
         import re as _re
 
         # Pre-compute branch set if branch filter specified
@@ -2656,11 +2742,15 @@ class FOLIO:
 
         Control:
             match_mode: "substring" (default), "exact", "regex", or "fuzzy".
-            limit: Maximum results to return (default 20).
+            limit: Maximum results to return (default 20). Zero or a negative
+                value returns an empty list without scanning the graph.
 
         Returns:
-            List[OWLObjectProperty]: Matching properties.
+            List[OWLObjectProperty]: Matching properties in stored iteration order, up to limit.
         """
+        if limit <= 0:
+            return []
+
         import re as _re
 
         # Normalize IRIs
@@ -2722,7 +2812,8 @@ class FOLIO:
         Args:
             subject_class (str | OWLClass): The subject class IRI or OWLClass instance.
             property_name (str | OWLObjectProperty | None): The property name, IRI, or OWLObjectProperty instance.
-                                                            If None, returns connections with any property.
+                                                            An IRI or instance selects one property.
+                                                            A label or None can match multiple properties.
             object_class (str | OWLClass | None): The object class IRI or OWLClass instance.
                                                   If None, returns connections to any object class.
 
@@ -2737,22 +2828,26 @@ class FOLIO:
             else self.normalize_iri(subject_class)
         )
 
-        # Get all relevant triples based on what was provided
-        if property_name is not None:
-            if isinstance(property_name, OWLObjectProperty):
-                property_label = property_name.label
-            elif isinstance(property_name, str):
-                # Check if it's an IRI or a label
-                prop = self.get_property(property_name)
-                if prop:
-                    property_label = prop.label
-                else:
-                    # Assume it's a label
-                    property_label = property_name
-            else:
+        property_reference = (
+            property_name.iri
+            if isinstance(property_name, OWLObjectProperty)
+            else property_name
+        )
+        selected_property = None
+        if property_reference is not None:
+            if not isinstance(property_reference, str):
                 raise TypeError("property_name must be a string or OWLObjectProperty")
-        else:
-            property_label = None
+            property_index = self.iri_to_property_index.get(property_reference)
+            selected_property = self.get_property(
+                property_reference if property_index is None else property_index
+            )
+        if isinstance(property_name, OWLObjectProperty) and selected_property is None:
+            return []
+        property_label = (
+            selected_property.label
+            if selected_property is not None
+            else property_reference
+        )
 
         if object_class is not None:
             object_iri = (
@@ -2763,27 +2858,37 @@ class FOLIO:
         else:
             object_iri = None
 
-        # Find matching triples
+        subject = self[subject_iri]
+        if subject is None:
+            return []
+
         connections = []
-        for triple in self._cached_triples:
-            if triple[0] == subject_iri:
-                if property_label is None or triple[1] == property_label:
-                    if object_iri is None or triple[2] == object_iri:
-                        # Get actual instances
-                        subject = self[triple[0]]
-                        if subject is None:
-                            continue
+        seen: set[tuple[str, str]] = set()
+        for _, label, target_iri in self._matching_triples(0, subject_iri):
+            if property_label is not None and label != property_label:
+                continue
+            if object_iri is not None and target_iri != object_iri:
+                continue
+            target = self[target_iri]
+            if target is None:
+                continue
 
-                        # Find the property by label
-                        properties = self.get_properties_by_label(triple[1])
-                        if not properties:
-                            continue
-
-                        object_class = self[triple[2]]
-                        if object_class is None:
-                            continue
-
-                        connections.append((subject, properties[0], object_class))
+            properties = (
+                [selected_property]
+                if selected_property is not None
+                else self.get_properties_by_label(label)
+            )
+            for prop in properties:
+                connection_key = (prop.iri, target_iri)
+                if (
+                    connection_key in seen
+                    or prop.label != label
+                    or subject_iri not in prop.domain
+                    or target_iri not in prop.range
+                ):
+                    continue
+                seen.add(connection_key)
+                connections.append((subject, prop, target))
 
         return connections
 

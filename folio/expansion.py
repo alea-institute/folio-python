@@ -258,7 +258,8 @@ class QueryExpander:
         self.failure_threshold = max(1, failure_threshold)
         self.cooldown_seconds = max(0.0, cooldown_seconds)
         self._cache: OrderedDict[str, Tuple[str, ...]] = OrderedDict()
-        self._lock = threading.Lock()
+        # Admission and completion also call the lock-protected cache methods.
+        self._lock = threading.RLock()
         self._inflight: Dict[Tuple[int, str], asyncio.Future[ExpansionOutcome]] = {}
         self._consecutive_failures = 0
         self._open_until = 0.0
@@ -282,9 +283,10 @@ class QueryExpander:
                 self._cache.popitem(last=False)
 
     def clear(self) -> None:
-        """Clear the cache and reset the circuit breaker."""
+        """Clear the cache and breaker while letting pending callers finish."""
         with self._lock:
             self._cache.clear()
+            self._inflight.clear()
             self._consecutive_failures = 0
             self._open_until = 0.0
 
@@ -363,37 +365,50 @@ class QueryExpander:
         if limit == 0 or not key:
             return ExpansionOutcome([], "none")
 
-        cached = self.cache_get(key)
-        if cached is not None:
-            return ExpansionOutcome(list(cached[:limit]), "cache")
-
-        if llm is None or not callable(getattr(llm, "json_async", None)):
-            return ExpansionOutcome([], "none", "llm unavailable")
-        if self.circuit_open:
-            return ExpansionOutcome([], "none", "llm circuit open")
-
-        # share one in-flight call between identical concurrent requests
         loop = asyncio.get_running_loop()
         flight_key = (id(loop), key)
-        pending = self._inflight.get(flight_key)
-        if pending is not None:
-            outcome = await asyncio.shield(pending)
+        with self._lock:
+            cached = self.cache_get(key)
+            if cached is not None:
+                return ExpansionOutcome(list(cached[:limit]), "cache")
+            if llm is None or not callable(getattr(llm, "json_async", None)):
+                return ExpansionOutcome([], "none", "llm unavailable")
+            if self.circuit_open:
+                return ExpansionOutcome([], "none", "llm circuit open")
+
+            # Share one in-flight call for each query and event loop.
+            future = self._inflight.get(flight_key)
+            starts_call = future is None
+            if future is None:
+                future = loop.create_future()
+                self._inflight[flight_key] = future
+
+        if not starts_call:
+            outcome = await asyncio.shield(future)
             return ExpansionOutcome(
                 outcome.expansions[:limit],
                 "cache" if outcome.source == "llm" else outcome.source,
                 outcome.error,
             )
 
-        future: asyncio.Future[ExpansionOutcome] = loop.create_future()
-        self._inflight[flight_key] = future
+        result = None
         try:
-            outcome = await self._call_llm(query, key, llm, llm_kwargs or {}, timeout)
+            result = await self._call_llm(query, llm, llm_kwargs or {}, timeout)
         except BaseException as error:  # cancellation: wake waiters, then re-raise
             if not future.done():
                 future.set_result(ExpansionOutcome([], "none", repr(error)))
             raise
         finally:
-            self._inflight.pop(flight_key, None)
+            with self._lock:
+                # A clear detaches this future, even if a new call uses the same key.
+                if self._inflight.get(flight_key) is future:
+                    del self._inflight[flight_key]
+                    if result is not None:
+                        outcome, provider_succeeded = result
+                        self._record(provider_succeeded)
+                        if outcome.expansions:
+                            self.cache_put(key, outcome.expansions)
+        outcome, _ = result
         if not future.done():
             future.set_result(outcome)
         return ExpansionOutcome(
@@ -401,8 +416,9 @@ class QueryExpander:
         )
 
     async def _call_llm(
-        self, query: str, key: str, llm: Any, llm_kwargs: dict, timeout: float
-    ) -> ExpansionOutcome:
+        self, query: str, llm: Any, llm_kwargs: dict, timeout: float
+    ) -> Tuple[ExpansionOutcome, bool]:
+        """Return the outcome and whether the provider responded successfully."""
         prompt = build_expansion_prompt(
             unicodedata.normalize("NFKC", query).strip()[:MAX_QUERY_CHARS]
         )
@@ -413,14 +429,11 @@ class QueryExpander:
             )
         except asyncio.TimeoutError:
             LOGGER.warning("Query expansion timed out after %.1fs", timeout)
-            self._record(False)
-            return ExpansionOutcome([], "none", "timeout")
+            return ExpansionOutcome([], "none", "timeout"), False
         except Exception as error:  # pylint: disable=broad-except
             LOGGER.warning("Query expansion failed: %r", error)
-            self._record(False)
-            return ExpansionOutcome([], "none", type(error).__name__)
+            return ExpansionOutcome([], "none", type(error).__name__), False
 
-        self._record(True)
         expansions = parse_expansions(
             getattr(response, "data", None), query, MAX_EXPANSIONS
         )
@@ -428,9 +441,8 @@ class QueryExpander:
         usage = metadata.get("usage", {}) if isinstance(metadata, dict) else {}
         if not expansions:
             LOGGER.warning("Query expansion returned no usable terms")
-            return ExpansionOutcome([], "none", "invalid response", usage or {})
-        self.cache_put(key, expansions)
-        return ExpansionOutcome(expansions, "llm", None, usage or {})
+            return ExpansionOutcome([], "none", "invalid response", usage or {}), True
+        return ExpansionOutcome(expansions, "llm", None, usage or {}), True
 
 
 RankedItem = Union[str, Tuple[str, Optional[float]]]

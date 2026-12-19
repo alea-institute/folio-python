@@ -135,6 +135,103 @@ EXPECTED_ASSOCIATIONS = {
 } | {(BASE + "Rtrust", BASE + "PnoInverse", BASE + "Rtrustee")}
 
 
+@pytest.mark.parametrize(
+    "field,value,expected",
+    [
+        (
+            "subject",
+            BASE + "Restate",
+            [
+                (BASE + "Restate", "rdfs:label", "Estate Planning"),
+                (BASE + "Restate", "skos:definition", "Planning with a trust."),
+                (BASE + "Restate", "rdfs:subClassOf", BASE + "Rtrust"),
+                (BASE + "Restate", "has trustee", BASE + "Rtrustee"),
+                (BASE + "Restate", "has trustee", BASE + "RcoTrustee"),
+                (BASE + "Restate", "has secondary trustee", BASE + "Rtrustee"),
+                (BASE + "Restate", "has secondary trustee", BASE + "RcoTrustee"),
+            ],
+        ),
+        (
+            "predicate",
+            "skos:definition",
+            [
+                (BASE + LAW, "skos:definition", "Includes trust law."),
+                (BASE + "Restate", "skos:definition", "Planning with a trust."),
+            ],
+        ),
+        (
+            "object",
+            BASE + "RcoTrustee",
+            [
+                (BASE + "PhasTrustee", "rdfs:range", BASE + "RcoTrustee"),
+                (BASE + "Rtrust", "has trustee", BASE + "RcoTrustee"),
+                (BASE + "Restate", "has trustee", BASE + "RcoTrustee"),
+                (BASE + "Psecondary", "rdfs:range", BASE + "RcoTrustee"),
+                (BASE + "Rtrust", "has secondary trustee", BASE + "RcoTrustee"),
+                (BASE + "Restate", "has secondary trustee", BASE + "RcoTrustee"),
+            ],
+        ),
+    ],
+    ids=["subject", "predicate", "object"],
+)
+def test_triple_accessor_returns_independent_ordered_lists(
+    graph, field, value, expected
+):
+    lookup = getattr(graph, f"get_triples_by_{field}")
+    matches = lookup(value)
+    assert matches == expected
+    matches.clear()
+
+    repeated = lookup(value)
+    assert repeated == expected
+    assert repeated is not matches
+
+    second_graph = FOLIO(use_cache=False)
+    other_matches = getattr(second_graph, f"get_triples_by_{field}")(value)
+    assert other_matches == expected
+    assert other_matches is not repeated
+
+
+@pytest.mark.parametrize("field", ["subject", "predicate", "object"])
+def test_triple_accessor_returns_fresh_empty_lists(graph, field):
+    lookup = getattr(graph, f"get_triples_by_{field}")
+    missing = lookup("missing")
+    assert missing == []
+    missing.append(("subject", "predicate", "object"))
+
+    repeated = lookup("missing")
+    assert repeated == []
+    assert repeated is not missing
+
+
+def test_triple_accessor_reads_new_snapshot_after_refresh(graph, monkeypatch):
+    subject = BASE + "Restate"
+    original = graph.get_triples_by_subject(subject)
+    load_original = FOLIO.load_owl
+    monkeypatch.setattr(
+        FOLIO,
+        "load_owl",
+        staticmethod(
+            lambda **kwargs: load_original(**kwargs).replace(
+                "Estate Planning", "Estate Administration"
+            )
+        ),
+    )
+
+    graph.refresh()
+
+    assert graph.get_triples_by_subject(subject) == [
+        (subject, "rdfs:label", "Estate Administration"),
+        (subject, "skos:definition", "Planning with a trust."),
+        (subject, "rdfs:subClassOf", BASE + "Rtrust"),
+        (subject, "has trustee", BASE + "Rtrustee"),
+        (subject, "has trustee", BASE + "RcoTrustee"),
+        (subject, "has secondary trustee", BASE + "Rtrustee"),
+        (subject, "has secondary trustee", BASE + "RcoTrustee"),
+    ]
+    assert original[0] == (subject, "rdfs:label", "Estate Planning")
+
+
 def test_recipe_import_does_not_construct_graph(monkeypatch):
     def fail(*args, **kwargs):
         pytest.fail("Importing recipes must not construct a graph")
@@ -148,6 +245,46 @@ def test_classes_in_branch(graph, recipes, branch):
     results = recipes.classes_in_branch(graph, text="TRUST", branch=branch)
     assert iris(results) == {BASE + "Rtrust", BASE + "Restate"}
     assert len(results) == 2
+
+
+@pytest.mark.parametrize("limit", [0, -1, 1, 2])
+def test_class_query_limits(graph, limit):
+    results = graph.query(any_text="trust", branch="AREA_OF_LAW", limit=limit)
+    expected = [BASE + "Rtrust", BASE + "Restate"]
+    assert [item.iri for item in results] == expected[: max(limit, 0)]
+
+
+@pytest.mark.parametrize("limit", [0, -1, 1, 2])
+def test_property_query_limits(graph, limit):
+    results = graph.query_properties(
+        label="has", domain_iri="Rtrust", range_iri="Rtrustee", limit=limit
+    )
+    expected = [BASE + "PhasTrustee", BASE + "Psecondary", BASE + "PnoInverse"]
+    assert [item.iri for item in results] == expected[: max(limit, 0)]
+
+
+@pytest.mark.parametrize("limit", [0, -1])
+@pytest.mark.parametrize(
+    "method,filters,filter_lookup,collection",
+    [
+        ("query", {"branch": "AREA_OF_LAW"}, "get_children", "classes"),
+        (
+            "query_properties",
+            {"domain_iri": "Rtrust"},
+            "normalize_iri",
+            "object_properties",
+        ),
+    ],
+)
+def test_nonpositive_query_limit_bypasses_graph(
+    graph, monkeypatch, limit, method, filters, filter_lookup, collection
+):
+    def fail(*args, **kwargs):
+        pytest.fail("A nonpositive limit must bypass filter setup")
+
+    monkeypatch.setattr(graph, filter_lookup, fail)
+    monkeypatch.setattr(graph, collection, None)
+    assert getattr(graph, method)(limit=limit, **filters) == []
 
 
 @pytest.mark.parametrize(
@@ -236,6 +373,12 @@ def test_connections_between_branches(graph, recipes):
         {"target_text": "missing"},
         {"source_branch": "unknown"},
         {"property_text": "missing"},
+        {"source_limit": 0},
+        {"source_limit": -1},
+        {"target_limit": 0},
+        {"target_limit": -1},
+        {"property_limit_per_pair": 0},
+        {"property_limit_per_pair": -1},
     ],
 )
 def test_composition_empty_results(graph, recipes, overrides):

@@ -2,7 +2,7 @@
 
 Importing this module does not construct a graph or load ontology data. These
 repository examples are not included in the installed folio-python package.
-Use positive limits; each query returns a partial selection in stored order.
+Positive limits select the first matches in stored order.
 """
 
 from folio import FOLIO, OWLClass, OWLObjectProperty
@@ -15,6 +15,7 @@ def classes_in_branch(
 
     Text is a case-insensitive substring. The branch root is excluded, and
     no match (including an unknown branch) returns an empty list.
+    A limit of zero or less returns an empty list.
     """
     return graph.query(any_text=text, branch=branch, limit=limit)
 
@@ -34,6 +35,7 @@ def properties_between(
     substring. Set has_inverse to True or False to require or exclude an
     inverse declaration; None leaves it unrestricted. No match returns [].
     Ancestor endpoint declarations do not automatically match descendants.
+    A limit of zero or less returns an empty list.
     """
     return graph.query_properties(
         label=text,
@@ -63,7 +65,8 @@ def connections_between_branches(
     matching properties return []. This checks stored declarations, not
     inferred applicability or instance relationships.
 
-    With positive limits the result has at most source_limit * target_limit *
+    If any limit is zero or less, the result is empty. With positive limits,
+    the result has at most source_limit * target_limit *
     property_limit_per_pair rows. Limits apply independently, so this is a
     bounded sample of matches, not an exhaustive join or a relevance ranking.
     """

@@ -101,6 +101,82 @@ def test_primary_label_precedence_and_deduplication(load_graph, case_sensitive):
         assert [cls.iri for cls in results] == [PRIMARY_IRI, ALTERNATIVE_IRI]
 
 
+def test_fuzzy_limit_counts_classes_with_a_shared_label(load_graph, monkeypatch):
+    monkeypatch.setenv("FOLIO_SEARCH_BACKEND", "rapidfuzz")
+    graph = load_graph(
+        owl_document(f"""
+        <owl:Class rdf:about="{PRIMARY_IRI}">
+            <rdfs:label>Contract</rdfs:label>
+        </owl:Class>
+        <owl:Class rdf:about="{ALTERNATIVE_IRI}">
+            <rdfs:label>Contract</rdfs:label>
+        </owl:Class>
+        <owl:Class rdf:about="{ROAD_IRI}">
+            <rdfs:label>Contracts</rdfs:label>
+        </owl:Class>
+        """)
+    )
+
+    assert [
+        (cls.iri, score) for cls, score in graph.search_by_label("contract", limit=2)
+    ] == [(PRIMARY_IRI, 100), (ALTERNATIVE_IRI, 100)]
+
+
+@pytest.mark.parametrize(
+    ("include_alt_labels", "limit", "expected_iris"),
+    [
+        (True, 2, [PRIMARY_IRI, ALTERNATIVE_IRI]),
+        (False, 2, [ALTERNATIVE_IRI, PRIMARY_IRI]),
+        (True, 0, []),
+    ],
+)
+def test_fuzzy_limit_skips_repeated_alias_hits(
+    load_graph, monkeypatch, include_alt_labels, limit, expected_iris
+):
+    monkeypatch.setenv("FOLIO_SEARCH_BACKEND", "rapidfuzz")
+    graph = load_graph(
+        owl_document(f"""
+        <owl:Class rdf:about="{PRIMARY_IRI}">
+            <rdfs:label>Unrelated</rdfs:label>
+            <skos:altLabel>Contract</skos:altLabel>
+            <skos:altLabel>CONTRACT</skos:altLabel>
+        </owl:Class>
+        <owl:Class rdf:about="{ALTERNATIVE_IRI}">
+            <rdfs:label>Contracts</rdfs:label>
+        </owl:Class>
+        """)
+    )
+
+    results = graph.search_by_label("contract", include_alt_labels, limit)
+
+    assert [cls.iri for cls, _ in results] == expected_iris
+    if results:
+        assert results[0][1] > results[1][1]
+        assert (results[0][1] == 100) is include_alt_labels
+
+
+def test_fuzzy_refill_keeps_shorter_label_first_when_scores_tie(
+    load_graph, monkeypatch
+):
+    monkeypatch.setenv("FOLIO_SEARCH_BACKEND", "rapidfuzz")
+    graph = load_graph(
+        owl_document(f"""
+        <owl:Class rdf:about="{PRIMARY_IRI}">
+            <rdfs:label>Contract!</rdfs:label>
+            <skos:altLabel>CONTRACT!</skos:altLabel>
+        </owl:Class>
+        <owl:Class rdf:about="{ALTERNATIVE_IRI}">
+            <rdfs:label>Contracts</rdfs:label>
+            <skos:altLabel>Contract</skos:altLabel>
+        </owl:Class>
+        """)
+    )
+
+    assert [
+        (cls.iri, score) for cls, score in graph.search_by_label("contract", limit=2)
+    ] == [(ALTERNATIVE_IRI, 100), (PRIMARY_IRI, 100)]
+
+
 def test_refresh_replaces_labels_and_invalidates_hits_and_misses(load_graph):
     documents = [
         owl_document(f"""
