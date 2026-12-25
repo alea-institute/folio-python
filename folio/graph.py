@@ -260,6 +260,8 @@ class _OntologyState:
         self.iri_to_property_index: Dict[str, int] = {}
         self.label_to_index: Dict[str, List[int]] = {}
         self.alt_label_to_index: Dict[str, List[int]] = {}
+        # (class index, label) pairs whose label is only a skos:hiddenLabel
+        self._hidden_only_labels: set[Tuple[int, str]] = set()
         self.property_label_to_index: Dict[str, List[int]] = {}
         self.class_edges: Dict[str, List[str]] = {}
         self._set_triple_snapshot(())
@@ -713,6 +715,8 @@ class FOLIO(_OntologyState):
 
         # initialize the OWL class
         owl_class = OWLClass(iri=iri)
+        visible_alt_labels: set[str] = set()
+        hidden_labels: set[str] = set()
 
         for child in node:
             if child.tag == self.get_ns_tag("rdfs", "label") and child.text is not None:
@@ -827,6 +831,7 @@ class FOLIO(_OntologyState):
                 lang = child.attrib.get(self.get_ns_tag("xml", "lang"), None)
                 if lang:
                     owl_class.translations[lang] = child.text
+                visible_alt_labels.add(child.text)
                 # Always add to alternative_labels for search indexing
                 if child.text not in owl_class.alternative_labels:
                     owl_class.alternative_labels.append(child.text)
@@ -839,6 +844,7 @@ class FOLIO(_OntologyState):
             ):
                 # set hidden label
                 owl_class.hidden_label = child.text
+                hidden_labels.add(child.text)
 
                 # add to alternative labels
                 owl_class.alternative_labels.append(child.text)
@@ -955,20 +961,21 @@ class FOLIO(_OntologyState):
             else:
                 self.label_to_index[owl_class.label].append(index)
 
-        # update the alt label index with preferred label
-        if owl_class.preferred_label:
-            if owl_class.preferred_label not in self.alt_label_to_index:
-                self.alt_label_to_index[owl_class.preferred_label] = [index]
-            else:
-                self.alt_label_to_index[owl_class.preferred_label].append(index)
-
-        # update the label index with alt labels
-        for alt_label in owl_class.alternative_labels:  # pylint: disable=not-an-iterable
+        # update the alt label index with the preferred label, then alt labels;
+        # one class can repeat a label in several of these roles
+        for alt_label in dict.fromkeys(
+            (owl_class.preferred_label, *owl_class.alternative_labels)
+        ):
             if alt_label:
                 if alt_label not in self.alt_label_to_index:
                     self.alt_label_to_index[alt_label] = [index]
                 else:
                     self.alt_label_to_index[alt_label].append(index)
+
+        visible_alt_labels.add(owl_class.preferred_label or "")
+        self._hidden_only_labels.update(
+            (index, hidden_label) for hidden_label in hidden_labels - visible_alt_labels
+        )
 
     def parse_owl_object_property(self, node: lxml.etree._Element) -> None:
         """
@@ -1097,7 +1104,10 @@ class FOLIO(_OntologyState):
                 self.property_label_to_index[owl_property.label].append(index)
 
         # update the property label index with preferred label
-        if owl_property.preferred_label:
+        if (
+            owl_property.preferred_label
+            and owl_property.preferred_label != owl_property.label
+        ):
             if owl_property.preferred_label not in self.property_label_to_index:
                 self.property_label_to_index[owl_property.preferred_label] = [index]
             else:
@@ -1556,15 +1566,15 @@ class FOLIO(_OntologyState):
             include_alt_labels (bool): Whether to include alternative labels.
 
         Returns:
-            List[OWLClass]: The list of OWL classes with the given label.
+            List[OWLClass]: The distinct OWL classes with the given label.
         """
-        classes = [self[index] for index in self.label_to_index.get(label, [])]
+        indices = self.label_to_index.get(label, [])
         if include_alt_labels:
-            classes.extend(
-                [self[index] for index in self.alt_label_to_index.get(label, [])]
+            indices = dict.fromkeys(
+                chain(indices, self.alt_label_to_index.get(label, []))
             )
 
-        return classes  # type: ignore
+        return [self.classes[index] for index in indices]
 
     def get_properties_by_label(self, label: str) -> List[OWLObjectProperty]:
         """
@@ -1590,18 +1600,26 @@ class FOLIO(_OntologyState):
 
         Args:
             alt_label (str): The alternative label of the OWL class.
-            include_hidden_labels (bool): Whether to include hidden labels.
+            include_hidden_labels (bool): Whether to include classes that have
+                the label only as a hidden label. The default also includes
+                classes that have it as their primary label.
 
         Returns:
-            List[OWLClass]: The list of OWL classes with the given alternative label.
+            List[OWLClass]: The distinct OWL classes with the given alternative label.
         """
-        classes = [self[index] for index in self.alt_label_to_index.get(alt_label, [])]
+        indices: Iterable[int] = self.alt_label_to_index.get(alt_label, [])
         if include_hidden_labels:
-            classes.extend(
-                [self[index] for index in self.label_to_index.get(alt_label, [])]
+            indices = dict.fromkeys(
+                chain(indices, self.label_to_index.get(alt_label, []))
+            )
+        else:
+            indices = (
+                index
+                for index in indices
+                if (index, alt_label) not in self._hidden_only_labels
             )
 
-        return classes  # type: ignore
+        return [self.classes[index] for index in indices]
 
     def refresh(self) -> None:
         """
