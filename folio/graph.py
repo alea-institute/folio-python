@@ -2856,7 +2856,7 @@ class FOLIO(_OntologyState):
         alt_label: Optional[str] = None,
         example: Optional[str] = None,
         any_text: Optional[str] = None,
-        branch: Optional[str] = None,
+        branch: str | FOLIOTypes | None = None,
         parent_iri: Optional[str] = None,
         has_children: Optional[bool] = None,
         deprecated: bool = False,
@@ -2875,7 +2875,7 @@ class FOLIO(_OntologyState):
             any_text: Match against all text fields (label, definition, alt_labels, examples, notes, comment).
 
         Structural filters:
-            branch: Limit results to a taxonomy branch (FOLIOTypes enum value or branch key).
+            branch: Limit results to a taxonomy branch (a FOLIOTypes member, its value, or its name).
             parent_iri: Only classes that are descendants of this IRI (transitive subClassOf).
             has_children: If True, only non-leaf classes. If False, only leaf classes.
             deprecated: If True, include deprecated classes. Default False excludes them.
@@ -2899,10 +2899,11 @@ class FOLIO(_OntologyState):
         if branch is not None:
             # Try to resolve branch name to a FOLIOTypes enum
             branch_type = None
+            branch_name = branch.name if isinstance(branch, FOLIOTypes) else branch
             for ft in FOLIOTypes:
                 if (
-                    ft.name.lower() == branch.lower()
-                    or ft.value.lower() == branch.lower()
+                    ft.name.lower() == branch_name.lower()
+                    or ft.value.lower() == branch_name.lower()
                 ):
                     branch_type = ft
                     break
