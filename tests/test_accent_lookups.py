@@ -62,3 +62,15 @@ def test_unaccented_text_stays_distinct(graph):
     assert names(graph.get_by_label("Reunion")) == ["plain"]
     assert names(graph.query(label="Reunion", match_mode="exact")) == ["plain"]
     assert graph.get_by_label(None) == []
+
+
+@pytest.mark.parametrize("key", [None, 5, float("nan")])
+def test_a_key_that_is_not_text_finds_nothing(graph, key):
+    """Tables hold numbers, and NaN in empty cells."""
+    assert graph.get_by_label(key, include_alt_labels=True) == []
+    assert graph.get_by_alt_label(key) == []
+    assert graph.get_by_alt_label(key, include_hidden_labels=False) == []
+    assert graph.get_properties_by_label(key) == []
+    if key is not None:  # None leaves the filter out
+        assert graph.query(label=key, match_mode="exact") == []
+        assert graph.query_properties(label=key, match_mode="exact") == []

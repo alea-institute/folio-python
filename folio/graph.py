@@ -281,9 +281,14 @@ def _nfc(text: str) -> str:
     return unicodedata.normalize("NFC", text) if text else text
 
 
+def _has_non_ascii(text: object) -> bool:
+    """Tell whether a text can have accents; the NaN of an empty cell cannot."""
+    return isinstance(text, str) and not text.isascii()
+
+
 def _accent_forms(prefix: str) -> List[str]:
     """Return the text as given, then its composed and decomposed spellings."""
-    if not prefix or prefix.isascii():
+    if not _has_non_ascii(prefix):
         return [prefix]
     return list(
         dict.fromkeys((prefix, _nfc(prefix), unicodedata.normalize("NFD", prefix)))
@@ -2945,7 +2950,7 @@ class FOLIO(_OntologyState):
         def _text_match(text: Optional[str], pattern: str) -> bool:
             if text is None:
                 return False
-            if not pattern.isascii() and match_mode != "regex":
+            if match_mode != "regex" and _has_non_ascii(pattern):
                 text, pattern = _nfc(text), _nfc(pattern)
             if match_mode == "exact":
                 return text == pattern
@@ -3066,7 +3071,7 @@ class FOLIO(_OntologyState):
         def _text_match(text: Optional[str], pattern: str) -> bool:
             if text is None:
                 return False
-            if not pattern.isascii() and match_mode != "regex":
+            if match_mode != "regex" and _has_non_ascii(pattern):
                 text, pattern = _nfc(text), _nfc(pattern)
             if match_mode == "exact":
                 return text == pattern
