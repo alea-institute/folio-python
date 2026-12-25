@@ -471,6 +471,21 @@ def test_rapidfuzz_definition_search_quality(folio_graph, monkeypatch):
     assert hits / len(queries) >= 0.8
 
 
+def test_rapidfuzz_definition_search_finds_the_defined_term(folio_graph, monkeypatch):
+    """Searching for a one-word label used to favour the shortest mention of it."""
+    monkeypatch.setenv("FOLIO_SEARCH_BACKEND", "rapidfuzz")
+    terms = [c for c in folio_graph.classes if c.definition and c.label][::40]
+    terms = [c for c in terms if len(c.label.split()) == 1]
+
+    first = sum(
+        folio_graph.search_by_definition(c.label, limit=1)[0][0].label == c.label
+        for c in terms
+    )
+
+    assert folio_graph.search_by_definition("Book", limit=1)[0][0].label == "Book"
+    assert first / len(terms) >= 0.7
+
+
 def test_get_types(folio_graph):
     assert len(folio_graph.get_player_actors()) > 0
     assert len(folio_graph.get_areas_of_law()) > 0

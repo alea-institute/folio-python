@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import heapq
+import math
 import unicodedata
 from collections.abc import Iterable
 from functools import cached_property
@@ -13,6 +14,31 @@ def compose_accents(text: Optional[str]) -> Optional[str]:
     """Compose accents, so both Unicode spellings of a letter compare equal."""
     # A missing text, such as an absent definition, stays missing.
     return unicodedata.normalize("NFC", text) if text else text
+
+
+_ARTICLES = frozenset({"a", "an", "the"})
+_DEFINING_VERBS = frozenset({"is", "are", "means", "mean", "refers", "refer"})
+
+
+def phrase_rank(phrase: str, text: str) -> int | float:
+    """Rank a definition by how it uses a whole phrase; lower is better.
+
+    A text that opens by defining the phrase ("A book is ...") ranks -1. Any other
+    text ranks by where the phrase starts, and a text without it ranks last. Both
+    arguments are texts that RapidFuzz has processed: lowercase words and spaces.
+    """
+    words, wanted = text.split(), phrase.split()
+    opening = words[1:] if words[:1] and words[0] in _ARTICLES else words
+    defined = wanted[1:] if wanted[:1] and wanted[0] in _ARTICLES else wanted
+    size = len(defined)
+    if (
+        defined
+        and opening[:size] == defined
+        and _DEFINING_VERBS.intersection(opening[size : size + 1])
+    ):
+        return -1
+    start = f" {' '.join(words)} ".find(f" {' '.join(wanted)} ")
+    return start if start >= 0 else math.inf
 
 
 def _joined_length(words: Iterable[str]) -> int:
@@ -61,9 +87,10 @@ class FuzzyCorpus(Tuple[Optional[str], ...]):
         Rank the texts that share a word with the query, most similar first.
 
         ``partial_token_set_ratio`` scores each of these texts 100, so they lead
-        every other text. They are ordered by ``token_set_ratio``, then length,
-        then position. The lengths of the shared words bound that similarity,
-        and only texts that can still reach the page are compared.
+        every other text. They are ordered by ``token_set_ratio``, then by
+        ``phrase_rank``, then length, then position. The lengths of the shared
+        words bound the similarity, and only texts that can still reach the page
+        are compared.
 
         Args:
             query (str): The search query.
@@ -122,7 +149,10 @@ class FuzzyCorpus(Tuple[Optional[str], ...]):
                 else:
                     heapq.heappushpop(page, similarity)
 
-        ranked = heapq.nsmallest(
-            limit, hits, key=lambda hit: (-hit[0], len(self[hit[1]] or ""), hit[1])
-        )
+        def rank(hit: Tuple[float, int]) -> Tuple[float, float, int, int]:
+            similarity, position = hit
+            usage = phrase_rank(query, texts[position])
+            return -similarity, usage, len(self[position] or ""), position
+
+        ranked = heapq.nsmallest(limit, hits, key=rank)
         return [(self[position] or "", 100.0, position) for _, position in ranked]

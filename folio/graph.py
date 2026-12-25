@@ -63,7 +63,7 @@ from folio.expansion import (
 )
 from folio.iri import MAX_IRI_ATTEMPTS, generate_iri
 from folio import kaos_search
-from folio.fuzzy_search import FuzzyCorpus, compose_accents
+from folio.fuzzy_search import FuzzyCorpus, compose_accents, phrase_rank
 from folio.logger import get_logger
 from folio.models import OWLClass, OWLNode, OWLObjectProperty, NSMAP
 
@@ -1988,8 +1988,19 @@ class FOLIO(_OntologyState):
                 limit=None,
             )
         }
+        # A definition usually opens with its own term, so among equal similarities
+        # prefer one that defines the query, then the earliest use of it.
+        process = rapidfuzz.utils.default_process
+        phrase = process(query or "")
         return sorted(
-            hits, key=lambda x: (-x[1], -similarity.get(x[2], 0), len(x[0]), x[2])
+            hits,
+            key=lambda x: (
+                -x[1],
+                -similarity.get(x[2], 0),
+                phrase_rank(phrase, process(x[0])),
+                len(x[0]),
+                x[2],
+            ),
         )[:limit]
 
     def _shared_corpus(
@@ -2118,7 +2129,10 @@ class FOLIO(_OntologyState):
         Returns:
             List[Tuple[OWLClass, int | float]]: The list of search results with
                 the OWL class and the search score (0-100, higher is better,
-                best first).
+                best first). RapidFuzz gives any shared word 100; equal scores
+                are ordered by similarity to the whole definition. If that is
+                equal too, a definition of the query itself comes first, then
+                the definitions that use the whole query earliest.
 
         When the optional ``kaos`` extra (kaos-nlp-core, Python >= 3.13) is
         installed, a GIL-releasing BM25 index is used instead of RapidFuzz;

@@ -104,3 +104,38 @@ def test_word_index_returns_what_a_full_scan_returns():
         assert search(query, FuzzyCorpus(texts), limit, "token") == search(
             query, texts, limit, "token"
         ), (query, limit, texts)
+
+
+PHRASES = {
+    "clause": "A clause that licenses a book.",
+    "scattered": "A list of accounts for each open book.",
+    "late": "One kind of claim that arises from an open book account.",
+    "other": "Book of Accounts refers to a ledger.",
+    "book": "A Book is a written or printed work that pages and a cover hold together.",
+    "account": "An Open Book Account is a detailed record of every debt between parties.",
+}
+
+
+@pytest.mark.parametrize("limit", [1, 2, 4])
+@pytest.mark.parametrize(
+    "query, expected",
+    [
+        ("Book", ["book", "other", "account", "clause", "scattered"]),
+        ("open book account", ["account", "late"]),
+    ],
+)
+def test_definition_of_the_query_leads_equal_similarities(
+    local_graph, monkeypatch, query, expected, limit
+):
+    monkeypatch.setenv(kaos_search.SEARCH_BACKEND_ENV, "rapidfuzz")
+    phrases = local_graph(
+        "".join(
+            f'<owl:Class rdf:about="{BASE}{name}"><rdfs:label>{name}</rdfs:label>'
+            f"<skos:definition>{text}</skos:definition></owl:Class>"
+            for name, text in PHRASES.items()
+        )
+    )
+
+    # Every query word occurs in several texts, so their similarities are equal.
+    found = [c.label for c, _ in phrases.search_by_definition(query, limit=limit)]
+    assert found[: len(expected)] == expected[:limit]
