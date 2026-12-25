@@ -2095,7 +2095,8 @@ class FOLIO(_OntologyState):
 
         # Apply _basic_search's tie rule across batches as well.
         results.sort(key=lambda hit: (-hit[1], hit[2]))
-        return [(label_class, score) for label_class, score, _ in results]
+        # RapidFuzz still fills the page when nothing matches, with scores of zero.
+        return [(label_class, score) for label_class, score, _ in results if score > 0]
 
     def search_by_definition(
         self, definition: str, limit: int = 10
@@ -2145,6 +2146,9 @@ class FOLIO(_OntologyState):
         for _, score, search_index in self._basic_search(
             _nfc(definition), class_definitions, limit=limit, search_type="token"
         ):
+            # RapidFuzz still fills the page when nothing matches; drop those hits.
+            if score <= 0:
+                break
             results.append((self.classes[class_index[search_index]], score))
             if len(results) >= limit:
                 break
