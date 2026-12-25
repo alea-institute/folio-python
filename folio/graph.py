@@ -1017,10 +1017,11 @@ class FOLIO(_OntologyState):
                 lang = child.attrib.get(self.get_ns_tag("xml", "lang"), None)
                 if lang:
                     owl_class.translations[lang] = child.text
-                visible_alt_labels.add(child.text)
-                # Always add to alternative_labels for search indexing
-                if child.text not in owl_class.alternative_labels:
+                # Always add to alternative_labels for search indexing. An equal hidden
+                # label has an entry of its own, whichever of them comes first.
+                if child.text not in visible_alt_labels:
                     owl_class.alternative_labels.append(child.text)
+                visible_alt_labels.add(child.text)
 
                 # add triple
                 self.triples.append((owl_class.iri, "skos:altLabel", child.text))
