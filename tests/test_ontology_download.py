@@ -50,12 +50,12 @@ def test_download_recovers_from_transient_errors(download, mock_download):
     delays = mock_download(handler)
 
     assert load() == ONTOLOGY
-    assert delays == [0.25, 0.5]
+    assert delays == [1.0, 2.0]
 
 
 def test_download_propagates_final_transport_error(download, mock_download):
     load, _ = download
-    errors = [httpx.RemoteProtocolError(f"peer disconnected {n}") for n in range(3)]
+    errors = [httpx.RemoteProtocolError(f"peer disconnected {n}") for n in range(4)]
     failures = iter(errors)
 
     def handler(request):
@@ -67,16 +67,59 @@ def test_download_propagates_final_transport_error(download, mock_download):
         load()
 
     assert caught.value is errors[-1]
-    assert delays == [0.25, 0.5]
+    assert delays == [1.0, 2.0, 4.0]
 
 
-def test_download_does_not_retry_http_status_errors(download, mock_download):
+def test_download_recovers_from_gateway_errors(download, mock_download):
+    load, _ = download
+    statuses = iter([503, 502, 504, 200])
+    delays = mock_download(lambda _: httpx.Response(next(statuses), text=ONTOLOGY))
+
+    assert load() == ONTOLOGY
+    assert delays == [1.0, 2.0, 4.0]
+
+
+def test_download_wraps_final_gateway_error(download, mock_download):
     load, source = download
     requests = []
 
     def handler(request):
         requests.append(request)
-        return httpx.Response(404)
+        return httpx.Response(503)
+
+    delays = mock_download(handler)
+
+    with pytest.raises(RuntimeError) as caught:
+        load()
+
+    assert str(caught.value) == f"Error loading ontology from {source}"
+    assert isinstance(caught.value.__cause__, httpx.HTTPStatusError)
+    assert len(requests) == 4
+    assert delays == [1.0, 2.0, 4.0]
+
+
+def test_download_sets_explicit_timeout(download, mock_download):
+    load, _ = download
+    timeouts = []
+
+    def handler(request):
+        timeouts.append(request.extensions["timeout"])
+        return httpx.Response(200, text=ONTOLOGY)
+
+    mock_download(handler)
+
+    load()
+    assert timeouts == [{"connect": 10.0, "read": 30.0, "write": 30.0, "pool": 30.0}]
+
+
+@pytest.mark.parametrize("status", [403, 404, 408, 429, 500])
+def test_download_does_not_retry_other_statuses(download, mock_download, status):
+    load, source = download
+    requests = []
+
+    def handler(request):
+        requests.append(request)
+        return httpx.Response(status)
 
     delays = mock_download(handler)
 
