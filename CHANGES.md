@@ -20,6 +20,7 @@ Unreleased
 * Fixed: composed and decomposed accents ("é" as one character or two) match each other in `search_by_prefix()` and in RapidFuzz `search_by_label()` and `search_by_definition()`. Results keep the ontology's own spelling (#84, replacing #75)
 * Changed: RapidFuzz `search_by_label()` and `search_by_definition()` omit classes that score zero, so an empty or unmatched query returns `[]` or a short page instead of arbitrary classes (#76)
 * Fixed (kaos path): combining marks stay inside their word, so Hindi and Hebrew labels that differ only by vowel marks no longer count as exact matches for each other (#77)
+* Fixed (kaos path): `search_by_label(None)` and `search_by_definition(None)` return `[]`, as they do with RapidFuzz, instead of raising `AttributeError` (#95)
 * Changed: `search_expanded()` returns no hits and skips the LLM when `limit` is zero or negative; it used to return one hit (#78)
 * Fixed: `query(branch=...)` accepts a `FOLIOTypes` member as well as its value or name (#79)
 * Fixed: `search_by_llm()` and `parallel_search_by_llm()` drop classes that the model names from outside the search set. The search set may be any iterable, including a generator (#85, replacing #80)

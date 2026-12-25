@@ -2159,7 +2159,8 @@ class FOLIO(_OntologyState):
         self, label: str, include_alt_labels: bool, limit: int
     ) -> List[Tuple[OWLClass, int | float]]:
         """Label search backed by the kaos-nlp-core trigram BM25 index."""
-        if limit <= 0:
+        # a missing query finds nothing, as in the RapidFuzz search
+        if limit <= 0 or not label:
             return []
 
         def source() -> List[str]:
@@ -2205,6 +2206,9 @@ class FOLIO(_OntologyState):
         self, definition: str, limit: int
     ) -> List[Tuple[OWLClass, int | float]]:
         """Definition search backed by the kaos-nlp-core word BM25 index."""
+        # a missing query finds nothing, as in the RapidFuzz search
+        if limit <= 0 or not definition:
+            return []
 
         def source() -> List[Tuple[int, str]]:
             return [
