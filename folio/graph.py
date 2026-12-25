@@ -258,6 +258,25 @@ class _PrefixTrie(Protocol):
     def keys(self, prefix: str = "") -> List[str]: ...
 
 
+# The root-level elements that FOLIO.parse_node() reads.
+_DECLARATION_TAGS = frozenset(
+    f"{{{NSMAP[prefix]}}}{name}"
+    for prefix, name in (
+        ("owl", "Class"),
+        ("owl", "Ontology"),
+        ("owl", "ObjectProperty"),
+        ("owl", "DatatypeProperty"),
+        ("owl", "AnnotationProperty"),
+        ("owl", "NamedIndividual"),
+        ("rdf", "Description"),
+    )
+)
+
+
+class NotAnOntologyError(ValueError):
+    """The document is well-formed XML, but it holds no RDF/XML ontology."""
+
+
 LLMSearchResult = Tuple[OWLClass, int | float] | Tuple[OWLClass, int | float, str]
 
 
@@ -440,7 +459,7 @@ class FOLIO(_OntologyState):
         start_time = time.time()
         try:
             self.parse_owl(owl_buffer)
-        except lxml.etree.XMLSyntaxError:
+        except (lxml.etree.XMLSyntaxError, NotAnOntologyError):
             if not use_cache:
                 raise
             self._replace_damaged_cache()
@@ -475,7 +494,7 @@ class FOLIO(_OntologyState):
                 )
 
     def _replace_damaged_cache(self) -> None:
-        """Parse a fresh download, then store it over an entry that is not XML."""
+        """Parse a fresh download, then store it over an entry that does not parse."""
         LOGGER.warning("The cached ontology is damaged; downloading it again")
         load = partial(
             FOLIO.load_owl,
@@ -1346,6 +1365,10 @@ class FOLIO(_OntologyState):
 
         Returns:
             lxml.etree.ElementTree: The parsed ontology tree.
+
+        Raises:
+            lxml.etree.XMLSyntaxError: If the buffer is not well-formed XML.
+            NotAnOntologyError: If it is XML of another kind, such as a web page.
         """
         # initialize the parser
         self.parser = lxml.etree.XMLParser(
@@ -1355,7 +1378,14 @@ class FOLIO(_OntologyState):
         # parse the buffer into a tree. lxml rejects a str with an encoding
         # declaration; the parser's encoding overrides any declaration in bytes.
         data = buffer.encode("utf-8") if isinstance(buffer, str) else buffer
-        self.tree = lxml.etree.fromstring(data, parser=self.parser)
+        tree = lxml.etree.fromstring(data, parser=self.parser)
+        if tree.tag != self.get_ns_tag("rdf", "RDF") and not any(
+            node.tag in _DECLARATION_TAGS for node in tree
+        ):
+            raise NotAnOntologyError(
+                f"Not an RDF/XML ontology: the root element is <{tree.tag}>"
+            )
+        self.tree = tree
 
         # Replace metadata only after valid XML is available. Held tuples remain
         # snapshots across reparses, refreshes and direct parse_node() calls.
