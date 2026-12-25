@@ -20,7 +20,7 @@ Eleven pull requests are open against `main`, one per cause:
 | #96 | The namespace tag cache is bounded | |
 | #97 | Changelog entries for #54 to #66, and this file | |
 
-A trial merge in this order produced no conflicts. Each pull request holds its own `CHANGES.md` entry, evidence, and decisions.
+A trial merge in this order produced no conflicts. **Use merge commits for #87, #88, and #89.** Squashing #87 makes #88 and #89 conflict, because they contain its original commit. To squash instead, squash #89 alone, which contains all three, and close #87 and #88. Both routes give the same tree. The others can be squashed. Each pull request holds its own `CHANGES.md` entry, evidence, and decisions.
 
 This closes limits 3, 4, and 5 of the previous handoff.
 
@@ -49,4 +49,4 @@ This closes limits 3, 4, and 5 of the previous handoff.
 
 ## Next step
 
-Merge in the order of the table once CI passes. Rerun any job that fails because the ontology host answered 503.
+Merge in the order of the table once CI passes, with merge commits for the first three. Rerun any job that fails because the ontology host answered 503.
