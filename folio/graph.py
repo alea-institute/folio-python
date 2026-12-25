@@ -18,6 +18,7 @@ import asyncio
 import hashlib
 import importlib.util
 import json
+import math
 import os
 import threading
 import time
@@ -28,7 +29,7 @@ from copy import copy
 from dataclasses import replace
 from enum import Enum
 from functools import cache, lru_cache
-from itertools import chain
+from itertools import chain, islice
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from typing import Dict, List, Literal, Optional, Protocol, Tuple
@@ -183,20 +184,29 @@ def _store_prefix_cache(
             cache_map.pop(next(iter(cache_map)))
 
 
-# try to import rapidfuzz and marisa_trie with importlib; log if not able to.
+# Import each optional package on its own, so one that is absent or broken cannot
+# disable the others; log if not able to.
 try:
     if importlib.util.find_spec("rapidfuzz") is not None:
         import rapidfuzz
     else:
         LOGGER.warning("Disabling search functionality: rapidfuzz not found.")
         rapidfuzz = None
+except ImportError as e:
+    LOGGER.warning("Disabling search functionality: rapidfuzz failed: %s", e)
+    rapidfuzz = None
 
+try:
     if importlib.util.find_spec("marisa_trie") is not None:
         marisa_trie = importlib.import_module("marisa_trie")
     else:
         LOGGER.warning("Disabling search functionality: marisa_trie not found.")
         marisa_trie = None
+except ImportError as e:
+    LOGGER.warning("Disabling search functionality: marisa_trie failed: %s", e)
+    marisa_trie = None
 
+try:
     if importlib.util.find_spec("alea_llm_client") is not None:
         import alea_llm_client
         from alea_llm_client import get_llm_kwargs
@@ -209,9 +219,9 @@ try:
         alea_llm_client = None
         get_llm_kwargs = None
 except ImportError as e:
-    LOGGER.warning("Failed to check for search functionality: %s", e)
-    rapidfuzz = None
-    marisa_trie = None
+    LOGGER.warning("Disabling search functionality: alea_llm_client failed: %s", e)
+    alea_llm_client = None
+    get_llm_kwargs = None
 
 
 class _PrefixTrie(Protocol):
@@ -221,6 +231,20 @@ class _PrefixTrie(Protocol):
 
 
 LLMSearchResult = Tuple[OWLClass, int | float] | Tuple[OWLClass, int | float, str]
+
+
+def _parse_relevance(value: object) -> int | float:
+    """Read an LLM relevance score, scoring anything but a finite number as 0."""
+    if isinstance(value, str):
+        try:
+            value = float(value)
+        except ValueError:
+            return 0
+        value = int(value) if value.is_integer() else value
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return 0
+    # isfinite() overflows on an int too large for a float; every int is finite.
+    return value if isinstance(value, int) or math.isfinite(value) else 0
 
 
 # pylint: disable=too-many-instance-attributes
@@ -278,6 +302,7 @@ class _OntologyState:
         self._ci_prefix_cache: Dict[str, List[OWLClass]] = {}
         self._prefix_rank_bonus: List[float] = []
         self._kaos_indices = kaos_search.KaosSearchIndices()
+        self._fuzzy_corpora: Dict[str, Tuple[str, ...]] = {}
         self.triples: List[Tuple[str, str, str]] = []
 
     def _set_triple_snapshot(self, triples: Tuple[Tuple[str, str, str], ...]) -> None:
@@ -670,16 +695,16 @@ class FOLIO(_OntologyState):
                     "Invalid source type. Must be either 'github' or 'http'."
                 )
 
-        # Save the ontology to the cache
-        if use_cache:
-            FOLIO.save_cache(
-                buffer=owl_buffer,
-                source_type=source_type,
-                http_url=http_url,
-                github_repo_owner=github_repo_owner,
-                github_repo_name=github_repo_name,
-                github_repo_branch=github_repo_branch,
-            )
+            # Save the downloaded ontology; a cache hit is already on disk
+            if use_cache:
+                FOLIO.save_cache(
+                    buffer=owl_buffer,
+                    source_type=source_type,
+                    http_url=http_url,
+                    github_repo_owner=github_repo_owner,
+                    github_repo_name=github_repo_name,
+                    github_repo_branch=github_repo_branch,
+                )
 
         return owl_buffer
 
@@ -1203,12 +1228,12 @@ class FOLIO(_OntologyState):
         else:
             LOGGER.debug("Unknown node type: %s", node.tag)
 
-    def parse_owl(self, buffer: str) -> None:
+    def parse_owl(self, buffer: str | bytes) -> None:
         """
         Parse the FOLIO ontology in OWL format.
 
         Args:
-            buffer (str): The raw ontology buffer.
+            buffer (str | bytes): The raw ontology buffer; bytes must be UTF-8.
 
         Returns:
             lxml.etree.ElementTree: The parsed ontology tree.
@@ -1218,8 +1243,10 @@ class FOLIO(_OntologyState):
             encoding="utf-8", remove_comments=True, ns_clean=True
         )
 
-        # parse the buffer into a tree
-        self.tree = lxml.etree.fromstring(buffer, parser=self.parser)
+        # parse the buffer into a tree. lxml rejects a str with an encoding
+        # declaration; the parser's encoding overrides any declaration in bytes.
+        data = buffer.encode("utf-8") if isinstance(buffer, str) else buffer
+        self.tree = lxml.etree.fromstring(data, parser=self.parser)
 
         # Replace metadata only after valid XML is available. Held tuples remain
         # snapshots across reparses, refreshes and direct parse_node() calls.
@@ -1803,6 +1830,14 @@ class FOLIO(_OntologyState):
             key=lambda x: (-x[1], len(x[0])),
         )
 
+    def _shared_corpus(self, name: str, texts: Tuple[str, ...]) -> Tuple[str, ...]:
+        """Return one tuple for equal texts, so cached searches share its memory."""
+        shared = self._fuzzy_corpora.get(name)
+        if shared == texts:
+            return shared
+        self._fuzzy_corpora[name] = texts
+        return texts
+
     def search_by_label(
         self, label: str, include_alt_labels: bool = True, limit: int = 10
     ) -> List[Tuple[OWLClass, int | float]]:
@@ -1813,6 +1848,7 @@ class FOLIO(_OntologyState):
             label (str): The label to search for.
             include_alt_labels (bool): Whether to include alternative labels.
             limit (int): The maximum number of distinct classes to return.
+                Zero or a negative value returns an empty list.
 
         Returns:
             List[Tuple[OWLClass, int | float]]: The list of search results with
@@ -1837,17 +1873,46 @@ class FOLIO(_OntologyState):
             return []
 
         search_labels = (
-            tuple(chain(self.label_to_index, self.alt_label_to_index))
+            self._shared_corpus(
+                "all labels", tuple(chain(self.label_to_index, self.alt_label_to_index))
+            )
             if include_alt_labels
-            else tuple(self.label_to_index)
+            else self._shared_corpus("primary labels", tuple(self.label_to_index))
         )
 
         results: list[tuple[OWLClass, int | float, int]] = []
         seen_classes: set[str] = set()
-        while search_labels:
+        fetch = kaos_search.overfetch(limit)
+        hits = self._basic_search(label, search_labels, limit=fetch)
+        ranked = sorted(hits, key=lambda hit: (-hit[1], hit[2]))
+        while True:
+            # Skip aliases of classes already returned before filling open slots.
             remaining = limit - len(results)
-            hits = self._basic_search(label, search_labels, limit=remaining)
-            for search_label, score, _ in hits:
+            batch = list(
+                islice(
+                    (
+                        hit
+                        for hit in ranked
+                        if any(
+                            label_class.iri not in seen_classes
+                            for label_class in self.get_by_label(
+                                hit[0], include_alt_labels
+                            )
+                        )
+                    ),
+                    remaining,
+                )
+            )
+            if len(batch) < remaining and len(hits) == fetch:
+                # Those aliases used up the page, so read further down the ranking.
+                fetch *= 4
+                hits = self._basic_search(label, search_labels, limit=fetch)
+                ranked = sorted(hits, key=lambda hit: (-hit[1], hit[2]))
+                continue
+
+            for search_label, score, _ in sorted(
+                batch, key=lambda hit: (-hit[1], len(hit[0]))
+            ):
                 for label_class in self.get_by_label(search_label, include_alt_labels):
                     if label_class.iri in seen_classes:
                         continue
@@ -1858,20 +1923,8 @@ class FOLIO(_OntologyState):
                 if len(results) == limit:
                     break
 
-            if len(results) == limit or len(hits) < remaining:
+            if len(results) == limit or len(batch) < remaining:
                 break
-
-            # Discard aliases of classes already returned before filling open slots.
-            search_labels = tuple(
-                search_label
-                for search_label in search_labels
-                if any(
-                    label_class.iri not in seen_classes
-                    for label_class in self.get_by_label(
-                        search_label, include_alt_labels
-                    )
-                )
-            )
 
         # Apply _basic_search's tie rule across batches as well.
         results.sort(key=lambda hit: (-hit[1], hit[2]))
@@ -1885,7 +1938,8 @@ class FOLIO(_OntologyState):
 
         Args:
             definition (str): The definition to search for.
-            limit (int): The maximum number of results to return.
+            limit (int): The maximum number of results to return. Zero or a
+                negative value returns an empty list.
 
         Returns:
             List[Tuple[OWLClass, int | float]]: The list of search results with
@@ -1906,6 +1960,9 @@ class FOLIO(_OntologyState):
                 "search extra must be installed to use search functions: pip install folio-python[search]"
             )
 
+        if limit <= 0:
+            return []
+
         definitions = [
             (i, c.definition)
             for i, c in enumerate(self.classes)
@@ -1914,6 +1971,7 @@ class FOLIO(_OntologyState):
         if not definitions:
             return []
         class_index, class_definitions = zip(*definitions)
+        class_definitions = self._shared_corpus("definitions", class_definitions)
 
         # use basic rapidfuzz convenience function for this
         results = []
@@ -1930,6 +1988,8 @@ class FOLIO(_OntologyState):
         self, label: str, include_alt_labels: bool, limit: int
     ) -> List[Tuple[OWLClass, int | float]]:
         """Label search backed by the kaos-nlp-core trigram BM25 index."""
+        if limit <= 0:
+            return []
 
         def source() -> List[str]:
             if not include_alt_labels:
@@ -2033,7 +2093,8 @@ class FOLIO(_OntologyState):
         Args:
             query (str): The query to search for.
             search_set (List[OWLClass]): The list of OWL classes to search.
-            limit (int): The maximum number of results to return.
+            limit (int): The maximum number of results to return. Zero or a
+                negative value returns an empty list without calling the LLM.
             scale (int): The scale for the LLM relevancy scoring.
             include_reason (bool): Whether to include the reason for the search.
 
@@ -2046,6 +2107,9 @@ class FOLIO(_OntologyState):
             raise RuntimeError(
                 "search extra must be installed to use llm search functions: pip install folio-python[search]"
             )
+
+        if limit <= 0:
+            return []
 
         # set up instructions based on args
         instructions = [
@@ -2101,24 +2165,31 @@ class FOLIO(_OntologyState):
             else:
                 llm_results = []
 
-            # filter and return the results
+            # filter and return the results, skipping malformed items
             seen_iris = set()
             search_results: List[LLMSearchResult] = []
-            for result in llm_results:
+            for result in llm_results if isinstance(llm_results, list) else []:
+                if not isinstance(result, dict):
+                    continue
                 iri = result.get("iri", None)
-                if iri and iri not in seen_iris and iri in self.iri_to_index:
+                if (
+                    isinstance(iri, str)
+                    and iri not in seen_iris
+                    and iri in self.iri_to_index
+                ):
                     seen_iris.add(iri)
                     owl_class = self.classes[self.iri_to_index[iri]]
+                    relevance = _parse_relevance(result.get("relevance", 0))
                     if include_reason:
                         search_results.append(
                             (
                                 owl_class,
-                                result.get("relevance", 0),
+                                relevance,
                                 result.get("explanation", ""),
                             )
                         )
                     else:
-                        search_results.append((owl_class, result.get("relevance", 0)))
+                        search_results.append((owl_class, relevance))
 
             return sorted(search_results, key=lambda x: -x[1])[:limit]
         except Exception as e:
@@ -2140,7 +2211,8 @@ class FOLIO(_OntologyState):
         Args:
             query (str): The query to search for.
             search_sets (List[List[OWLClass]]): The list of search sets to search; if None, use all classes.
-            limit (int): The maximum number of results to return.
+            limit (int): The maximum number of results to return. Zero or a
+                negative value returns an empty list without calling the LLM.
             scale (int): The scale for the LLM relevancy scoring.
             include_reason (bool): Whether to include the reason for the search.
             max_depth (int): The maximum depth to search for classes if search_sets is None.
@@ -2148,12 +2220,16 @@ class FOLIO(_OntologyState):
         Returns:
             List[LLMSearchResult]: The list of search results with
                 the OWL class and score, plus the explanation when include_reason is True.
+                A class found in several search sets appears once, with its best score.
         """
         # skip if we don't have llm
         if self.llm is None:
             raise RuntimeError(
                 "search extra must be installed to use llm search functions: pip install folio-python[search]"
             )
+
+        if limit <= 0:
+            return []
 
         # get the search sets
         if search_sets is None:
@@ -2185,7 +2261,12 @@ class FOLIO(_OntologyState):
                 key=lambda x: -x[1],
             )
 
-            return search_results[:limit]
+            # A class can sit in several branches; keep only its best result.
+            distinct_results: Dict[str, LLMSearchResult] = {}
+            for search_result in search_results:
+                distinct_results.setdefault(search_result[0].iri, search_result)
+
+            return list(distinct_results.values())[:limit]
         except Exception as e:
             LOGGER.error("Error searching with LLM: %s", traceback.format_exc())
             raise RuntimeError("Error searching with LLM.") from e

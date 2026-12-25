@@ -94,7 +94,7 @@ class FOLIOConfiguration(BaseModel):
             config_path (str | Path): The path to the configuration file.
 
         Returns:
-            dict: The configuration dictionary.
+            FOLIOConfiguration: The loaded configuration.
         """
         # determine the configuration file path
         if isinstance(config_path, str):
@@ -125,4 +125,5 @@ class FOLIOConfiguration(BaseModel):
                 "branch", DEFAULT_GITHUB_REPO_BRANCH
             ),
             path=config_data.get("folio", {}).get("path", "FOLIO.owl"),
+            use_cache=config_data.get("folio", {}).get("use_cache", True),
         )

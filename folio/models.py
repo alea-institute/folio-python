@@ -225,16 +225,37 @@ class OWLClass(BaseModel):
         # relationships are now in the main see_also list
 
         # add the label element
-        label_element = lxml.etree.Element(f"{{{NSMAP['rdfs']}}}label", nsmap=NSMAP)
-        label_element.text = self.label
-        owl_class.append(label_element)
+        if self.label is not None:
+            label_element = lxml.etree.Element(f"{{{NSMAP['rdfs']}}}label", nsmap=NSMAP)
+            label_element.text = self.label
+            owl_class.append(label_element)
 
-        # add the alt label elements
-        for alt_label in self.alternative_labels:
+        # alternative_labels also holds the text of the hidden label and of every
+        # translation, so export each of those once, in its own role.
+        untagged_labels = list(self.alternative_labels)
+        if self.hidden_label in untagged_labels:
+            untagged_labels.reverse()
+            untagged_labels.remove(self.hidden_label)
+            untagged_labels.reverse()
+        languages: Dict[str, List[str]] = {}
+        for lang, translation in sorted(self.translations.items()):
+            languages.setdefault(translation, []).append(lang)
+        alt_labels: List[tuple[str, Optional[str]]] = []
+        for alt_label in untagged_labels:
+            alt_labels.extend(
+                (alt_label, lang) for lang in languages.pop(alt_label, [None])
+            )
+        for translation, langs in languages.items():
+            alt_labels.extend((translation, lang) for lang in langs)
+
+        # add the alt label elements, with xml:lang on translations
+        for alt_label, alt_lang in alt_labels:
             alt_label_element = lxml.etree.Element(
                 f"{{{NSMAP['skos']}}}altLabel", nsmap=NSMAP
             )
             alt_label_element.text = alt_label
+            if alt_lang is not None:
+                alt_label_element.set(f"{{{NSMAP['xml']}}}lang", alt_lang)
             owl_class.append(alt_label_element)
 
         # add the seeAlso elements
@@ -248,15 +269,6 @@ class OWLClass(BaseModel):
             else:
                 see_also_element.text = see_also
             owl_class.append(see_also_element)
-
-        # add translations with xml:lang attrib
-        for lang, translation in sorted(self.translations.items()):
-            translation_element = lxml.etree.Element(
-                f"{{{NSMAP['skos']}}}altLabel", nsmap=NSMAP
-            )
-            translation_element.text = translation
-            translation_element.set(f"{{{NSMAP['xml']}}}lang", lang)
-            owl_class.append(translation_element)
 
         # add the hidden label
         if self.hidden_label:
@@ -312,6 +324,22 @@ class OWLClass(BaseModel):
             note_element = lxml.etree.Element(f"{{{NSMAP['skos']}}}note", nsmap=NSMAP)
             note_element.text = note
             owl_class.append(note_element)
+
+        # add the remaining single-valued annotations
+        for prefix, name, value in (
+            ("skos", "historyNote", self.history_note),
+            ("skos", "editorialNote", self.editorial_note),
+            ("skos", "inScheme", self.in_scheme),
+            ("dc", "identifier", self.identifier),
+            ("dc", "description", self.description),
+            ("dc", "source", self.source),
+            ("v1", "country", self.country),
+        ):
+            if value:
+                annotation = lxml.etree.SubElement(
+                    owl_class, f"{{{NSMAP[prefix]}}}{name}"
+                )
+                annotation.text = value
 
         # return the XML element
         return owl_class
@@ -450,16 +478,16 @@ class OWLClass(BaseModel):
 
     def to_jsonld(self) -> dict:
         """
-        Convert the OWL class to a JSON-LD string.
+        Convert the OWL class to a JSON-LD dictionary.
 
         Returns:
-            str: The JSON-LD string representing the OWL class.
+            dict: The JSON-LD document representing the OWL class.
         """
         # initialize the JSON-LD dictionary
         # set up NSMAP -> @context
         jsonld_data: dict[str, Any] = {
             "@context": {
-                None: "https://folio.openlegalstandard.org/",
+                "@vocab": "https://folio.openlegalstandard.org/",
                 "dc": "http://purl.org/dc/elements/1.1/",
                 "v1": "http://www.loc.gov/mads/rdf/v1#",
                 "owl": "http://www.w3.org/2002/07/owl#",
@@ -469,6 +497,8 @@ class OWLClass(BaseModel):
                 "rdfs": "http://www.w3.org/2000/01/rdf-schema#",
                 "skos": "http://www.w3.org/2004/02/skos/core#",
                 "xml": "http://www.w3.org/XML/1998/namespace",
+                # read the plain string below as a reference, not a literal
+                "rdfs:isDefinedBy": {"@type": "@id"},
             },
             "@id": self.iri,
             "@type": "owl:Class",
