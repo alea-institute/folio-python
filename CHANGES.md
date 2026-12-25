@@ -53,7 +53,7 @@ These can change what existing code receives. Start here when upgrading.
 
 * `for owl_class in folio` visits each class once and stops. It used to yield `None` forever after the last class (#91)
 * `get_by_label()`, `get_by_alt_label()`, and `get_properties_by_label()` return each match once; 8,924 of 70,391 labels returned duplicates. `include_hidden_labels=False` leaves hidden labels out (#55)
-* Classes and properties are found by the IRI that the ontology gives them, even if it has no slash (`urn:example:lease`) or keeps the old `soli.openlegalstandard.org` address. Lookups, traversals, and structural filters returned nothing for these. The published ontology has none (#109)
+* Classes and properties are found by the IRI that the ontology gives them, even if it has no slash (`urn:example:lease`) or keeps the old `soli.openlegalstandard.org` address. Lookups, traversals, and structural filters returned nothing for these. The published ontology has none (#108)
 * Composed and decomposed accents ("é" as one character or two) match each other in `search_by_prefix()` and in RapidFuzz searches. Results keep the ontology's own spelling (#84)
 * The same accents match in `get_by_label()`, `get_by_alt_label()`, `get_properties_by_label()`, `query()`, and `query_properties()`. Regular expressions still match the text as stored (#99)
 * The limit of `search_by_label()` counts distinct classes, so one class with several matching labels no longer crowds out others (#40)
