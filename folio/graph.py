@@ -1824,19 +1824,43 @@ class FOLIO(_OntologyState):
             raise RuntimeError(
                 "search extra must be installed to use search functions: pip install folio-python[search]"
             )
-        return sorted(
-            rapidfuzz.process.extract(
-                query,
-                search_list,
-                scorer=rapidfuzz.fuzz.WRatio
-                if search_type == "string"
-                else rapidfuzz.fuzz.partial_token_set_ratio,
-                processor=rapidfuzz.utils.default_process,
-                limit=limit,
-            ),
-            # sort first by score, then by length of text
-            key=lambda x: (-x[1], len(x[0])),
+        if search_type == "string":
+            return sorted(
+                rapidfuzz.process.extract(
+                    query,
+                    search_list,
+                    scorer=rapidfuzz.fuzz.WRatio,
+                    processor=rapidfuzz.utils.default_process,
+                    limit=limit,
+                ),
+                # sort first by score, then by length of text
+                key=lambda x: (-x[1], len(x[0])),
+            )
+
+        # Any shared word, even "of", scores 100 here, so thousands of texts can tie.
+        # Compare whole texts to order the ties before cutting them to the limit.
+        hits = rapidfuzz.process.extract(
+            query,
+            search_list,
+            scorer=rapidfuzz.fuzz.partial_token_set_ratio,
+            processor=rapidfuzz.utils.default_process,
+            limit=None,
         )
+        lowest_score = hits[min(limit, len(hits)) - 1][1] if hits else 0
+        hits = [hit for hit in hits if hit[1] >= lowest_score]
+        similarity = {
+            index: score
+            for _, score, index in rapidfuzz.process.extract(
+                query,
+                {index: text for text, _, index in hits},
+                scorer=rapidfuzz.fuzz.token_set_ratio,
+                processor=rapidfuzz.utils.default_process,
+                limit=None,
+            )
+        }
+        return sorted(
+            hits, key=lambda x: (-x[1], -similarity.get(x[2], 0), len(x[0]), x[2])
+        )[:limit]
 
     def _shared_corpus(self, name: str, texts: Tuple[str, ...]) -> Tuple[str, ...]:
         """Return one tuple for equal texts, so cached searches share its memory."""
