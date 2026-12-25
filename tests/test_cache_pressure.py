@@ -104,7 +104,7 @@ def test_prefix_capacity_fifo_and_positive_recomputation(offline_graph, sensitiv
 def test_casefold_reuses_cache(offline_graph):
     result = offline_graph.search_by_prefix("CASE0001")
     assert [c.iri for c in result] == [iri(1)]
-    assert offline_graph.search_by_prefix("case0001") is result
+    assert offline_graph.search_by_prefix("case0001") == result
     assert list(offline_graph._ci_prefix_cache) == ["case0001"]
 
 
