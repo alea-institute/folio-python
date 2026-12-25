@@ -92,6 +92,59 @@ async def test_llm_defaults_for_missing_score_and_reason(llm_graph):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("relevance", "expected"),
+    [
+        ("9", 9),
+        (" 8.5 ", 8.5),
+        (None, 0),
+        ("high", 0),
+        ("nan", 0),
+        (float("inf"), 0),
+        ([9], 0),
+        (True, 0),
+        (10**400, 10**400),
+    ],
+)
+async def test_unusual_relevance_keeps_the_other_results(
+    llm_graph, relevance, expected
+):
+    llm_graph.llm = FakeModel(
+        [{"iri": FIRST, "relevance": relevance}, {"iri": SECOND, "relevance": 3}]
+    )
+
+    results = await llm_graph.search_by_llm("question", llm_graph.classes)
+
+    ordered = sorted(
+        [(llm_graph[FIRST], expected), (llm_graph[SECOND], 3)], key=lambda x: -x[1]
+    )
+    assert results == ordered
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "malformed", ["text", None, 7, [FIRST], {"iri": [FIRST], "relevance": 9}]
+)
+async def test_malformed_item_does_not_fail_parallel_search(llm_graph, malformed):
+    llm_graph.llm = FakeModel(
+        [malformed, {"iri": FIRST, "relevance": 7}], [{"iri": SECOND, "relevance": 5}]
+    )
+
+    results = await llm_graph.parallel_search_by_llm(
+        "question", [[llm_graph[FIRST]], [llm_graph[SECOND]]]
+    )
+
+    assert results == [(llm_graph[FIRST], 7), (llm_graph[SECOND], 5)]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("results", [None, 7, "text", {"iri": FIRST}])
+async def test_unusable_result_list_is_empty(llm_graph, results):
+    llm_graph.llm = FakeModel({"results": results})
+    assert await llm_graph.search_by_llm("question", llm_graph.classes) == []
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("parallel", [False, True])
 async def test_absent_llm_retains_missing_extra_error(llm_graph, parallel):
     llm_graph.llm = None
@@ -135,3 +188,31 @@ async def test_parallel_search_globally_sorts_and_limits(llm_graph, include_reas
     )
     assert result == [expected]
     assert len(llm_graph.llm.requests) == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("include_reason", [False, True])
+async def test_parallel_search_returns_multi_branch_class_once(
+    llm_graph, include_reason
+):
+    """A class with parents in two search sets keeps its best score and one slot."""
+    llm_graph.llm = FakeModel(
+        [{"iri": FIRST, "relevance": 7, "explanation": "Weaker"}],
+        [
+            {"iri": FIRST, "relevance": 9, "explanation": "Stronger"},
+            {"iri": SECOND, "relevance": 5, "explanation": "Second reason"},
+        ],
+    )
+
+    result = await llm_graph.parallel_search_by_llm(
+        "question",
+        [[llm_graph[FIRST]], [llm_graph[FIRST], llm_graph[SECOND]]],
+        limit=2,
+        include_reason=include_reason,
+    )
+
+    expected = [
+        (llm_graph[FIRST], 9, "Stronger"),
+        (llm_graph[SECOND], 5, "Second reason"),
+    ]
+    assert result == (expected if include_reason else [row[:2] for row in expected])
