@@ -1202,8 +1202,9 @@ class FOLIO(_OntologyState):
             encoding="utf-8", remove_comments=True, ns_clean=True
         )
 
-        # parse the buffer into a tree
-        self.tree = lxml.etree.fromstring(buffer, parser=self.parser)
+        # parse the buffer into a tree. lxml rejects a str with an encoding
+        # declaration; the parser's encoding overrides any declaration in bytes.
+        self.tree = lxml.etree.fromstring(buffer.encode("utf-8"), parser=self.parser)
 
         # Replace metadata only after valid XML is available. Held tuples remain
         # snapshots across reparses, refreshes and direct parse_node() calls.
