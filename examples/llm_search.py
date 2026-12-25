@@ -1,8 +1,15 @@
+"""Search FOLIO with an LLM.
+
+Needs an OpenAI API key, in OPENAI_API_KEY or ~/.alea/keys/openai. The last search
+runs only when an Anthropic key (ANTHROPIC_API_KEY or ~/.alea/keys/anthropic) exists.
+"""
+
 import asyncio
 import time
-from pathlib import Path
+
+from alea_llm_client import AnthropicModel, OpenAIModel
+
 from folio import FOLIO
-from alea_llm_client import OpenAIModel, AnthropicModel
 
 
 async def main():
@@ -10,23 +17,16 @@ async def main():
     example_text = "review and revise license agreement"
 
     # set at initialization
-    g = FOLIO(llm=OpenAIModel(model="gpt-4o"))
+    g = FOLIO(llm=OpenAIModel())
 
-    print("gpt-4o results:")
+    print(f"{g.llm.model} results, all branches:")
     for x in await g.parallel_search_by_llm(
         example_text,
     ):
         print(x)
 
-    # use a small llama model for area of law
-    TOGETHER_API_KEY = (Path.home() / ".alea" / "keys" / "together").read_text().strip()
-    g.llm = OpenAIModel(
-        endpoint="https://api.together.xyz",
-        model="meta-llama/Meta-Llama-3.1-70B-Instruct-Turbo",
-        api_key=TOGETHER_API_KEY,
-    )
-
-    print("\n\nmeta-llama/Llama-3.2-3B-Instruct-Turbo results:")
+    # search one set of classes
+    print(f"\n\n{g.llm.model} results, areas of law:")
     for x in await g.search_by_llm(
         example_text,
         search_set=g.get_areas_of_law(max_depth=1),
@@ -34,10 +34,14 @@ async def main():
         print(x)
 
     # override via property
-    g.llm = AnthropicModel(model="claude-3-5-haiku-20241022")
+    try:
+        g.llm = AnthropicModel()
+    except ValueError as e:
+        print(f"\n\nSkipping the second provider: {e}")
+        return
 
     # search specific branches
-    print("\n\nclaude-3-5-haiku-20241022 results:")
+    print(f"\n\n{g.llm.model} results, three branches:")
     for x in await g.parallel_search_by_llm(
         example_text,
         search_sets=[
