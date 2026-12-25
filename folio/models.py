@@ -346,7 +346,6 @@ class OWLClass(BaseModel):
         for prefix, name, value in (
             ("skos", "historyNote", self.history_note),
             ("skos", "editorialNote", self.editorial_note),
-            ("skos", "inScheme", self.in_scheme),
             ("dc", "identifier", self.identifier),
             ("dc", "description", self.description),
             ("v1", "country", self.country),
@@ -357,15 +356,19 @@ class OWLClass(BaseModel):
                 )
                 annotation.text = value
 
-        # add the source, which is a link or text
-        if self.source:
-            source_element = lxml.etree.SubElement(
-                owl_class, f"{{{NSMAP['dc']}}}source"
-            )
-            if _is_iri(self.source):
-                source_element.set(f"{{{NSMAP['rdf']}}}resource", self.source)
-            else:
-                source_element.text = self.source
+        # add the scheme and source, which are links or text
+        for prefix, name, value in (
+            ("skos", "inScheme", self.in_scheme),
+            ("dc", "source", self.source),
+        ):
+            if value:
+                annotation = lxml.etree.SubElement(
+                    owl_class, f"{{{NSMAP[prefix]}}}{name}"
+                )
+                if _is_iri(value):
+                    annotation.set(f"{{{NSMAP['rdf']}}}resource", value)
+                else:
+                    annotation.text = value
 
         # return the XML element
         return owl_class
@@ -604,7 +607,9 @@ class OWLClass(BaseModel):
 
         # add skos in scheme
         if self.in_scheme:
-            jsonld_data["skos:inScheme"] = self.in_scheme
+            jsonld_data["skos:inScheme"] = (
+                {"@id": self.in_scheme} if _is_iri(self.in_scheme) else self.in_scheme
+            )
 
         # add dc identifier
         if self.identifier:

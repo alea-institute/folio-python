@@ -1081,15 +1081,19 @@ class FOLIO(_OntologyState):
 
                 # add triple
                 self.triples.append((owl_class.iri, "skos:editorialNote", child.text))
-            elif (
-                child.tag == self.get_ns_tag("skos", "inScheme")
-                and child.text is not None
-            ):
-                # set in scheme
-                owl_class.in_scheme = child.text
-
-                # add triple
-                self.triples.append((owl_class.iri, "skos:inScheme", child.text))
+            elif child.tag == self.get_ns_tag("skos", "inScheme"):
+                scheme = child.attrib.get(self.get_ns_tag("rdf", "resource"), None)
+                if scheme:
+                    # SKOS schemes are links; text on the same class takes precedence.
+                    if owl_class.in_scheme is None:
+                        owl_class.in_scheme = scheme
+                    # add triple
+                    self.triples.append((owl_class.iri, "skos:inScheme", scheme))
+                elif child.text is not None:
+                    # set in scheme
+                    owl_class.in_scheme = child.text
+                    # add triple
+                    self.triples.append((owl_class.iri, "skos:inScheme", child.text))
             elif (
                 child.tag == self.get_ns_tag("dc", "identifier")
                 and child.text is not None
