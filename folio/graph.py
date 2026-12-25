@@ -23,6 +23,7 @@ import os
 import threading
 import time
 import traceback
+import unicodedata
 from collections import deque
 from collections.abc import Iterable, Sequence
 from copy import copy
@@ -245,6 +246,18 @@ def _parse_relevance(value: object) -> int | float:
         return 0
     # isfinite() overflows on an int too large for a float; every int is finite.
     return value if isinstance(value, int) or math.isfinite(value) else 0
+
+
+def _nfc(text: str) -> str:
+    """Compose accents, so both Unicode spellings of a letter compare equal."""
+    return unicodedata.normalize("NFC", text)
+
+
+def _accent_forms(prefix: str) -> List[str]:
+    """Return the prefix as given, then its composed and decomposed spellings."""
+    return list(
+        dict.fromkeys((prefix, _nfc(prefix), unicodedata.normalize("NFD", prefix)))
+    )
 
 
 # pylint: disable=too-many-instance-attributes
@@ -1742,8 +1755,9 @@ class FOLIO(_OntologyState):
         canonical IRI, then class index, independent of backend enumeration.
         """
         scores: Dict[int, float] = {}
+        prefix = _nfc(prefix)
         for key in set(keys):
-            normalized = key if case_sensitive else key.casefold()
+            normalized = _nfc(key if case_sensitive else key.casefold())
             lexical = 100 * (normalized == prefix) + 20 / (1 + len(normalized))
             for index_map, primary in (
                 (self.label_to_index, True),
@@ -1764,13 +1778,15 @@ class FOLIO(_OntologyState):
         if cached is not None:
             return cached
 
+        forms = _accent_forms(prefix)
         if self._label_trie is not None:
-            keys: Iterable[str] = self._label_trie.keys(prefix)
+            trie = self._label_trie
+            keys: Iterable[str] = (key for form in forms for key in trie.keys(form))
         else:
             keys = (
                 label
                 for label in chain(self.label_to_index, self.alt_label_to_index)
-                if label.startswith(prefix)
+                if label.startswith(tuple(forms))
             )
         classes = self._rank_prefix_matches(keys, prefix, case_sensitive=True)
         _store_prefix_cache(cache_map, prefix, classes)
@@ -1783,17 +1799,20 @@ class FOLIO(_OntologyState):
         if cached is not None:
             return cached
 
+        forms = _accent_forms(folded)
         if marisa_trie is not None and self._lowercase_label_trie is not None:
+            trie = self._lowercase_label_trie
             original_keys = (
                 original
-                for key in self._lowercase_label_trie.keys(folded)
+                for form in forms
+                for key in trie.keys(form)
                 for original in self._lowercase_to_original.get(key, ())
             )
         else:
             original_keys = (
                 label
                 for label in chain(self.label_to_index, self.alt_label_to_index)
-                if label.casefold().startswith(folded)
+                if label.casefold().startswith(tuple(forms))
             )
         classes = self._rank_prefix_matches(original_keys, folded, case_sensitive=False)
         _store_prefix_cache(cache_map, folded, classes)
@@ -1880,18 +1899,29 @@ class FOLIO(_OntologyState):
         if limit <= 0:
             return []
 
-        search_labels = (
-            self._shared_corpus(
-                "all labels", tuple(chain(self.label_to_index, self.alt_label_to_index))
-            )
+        labels = (
+            tuple(chain(self.label_to_index, self.alt_label_to_index))
             if include_alt_labels
-            else self._shared_corpus("primary labels", tuple(self.label_to_index))
+            else tuple(self.label_to_index)
         )
+        search_labels = self._shared_corpus(
+            "all labels" if include_alt_labels else "primary labels",
+            tuple(map(_nfc, labels)),
+        )
+
+        def find(count: int) -> List[Tuple[str, int | float, int]]:
+            """Search composed text, then restore each label's own spelling."""
+            return [
+                (labels[index], score, index)
+                for _, score, index in self._basic_search(
+                    _nfc(label), search_labels, limit=count
+                )
+            ]
 
         results: list[tuple[OWLClass, int | float, int]] = []
         seen_classes: set[str] = set()
         fetch = kaos_search.overfetch(limit)
-        hits = self._basic_search(label, search_labels, limit=fetch)
+        hits = find(fetch)
         ranked = sorted(hits, key=lambda hit: (-hit[1], hit[2]))
         while True:
             # Skip aliases of classes already returned before filling open slots.
@@ -1914,7 +1944,7 @@ class FOLIO(_OntologyState):
             if len(batch) < remaining and len(hits) == fetch:
                 # Those aliases used up the page, so read further down the ranking.
                 fetch *= 4
-                hits = self._basic_search(label, search_labels, limit=fetch)
+                hits = find(fetch)
                 ranked = sorted(hits, key=lambda hit: (-hit[1], hit[2]))
                 continue
 
@@ -1972,7 +2002,7 @@ class FOLIO(_OntologyState):
             return []
 
         definitions = [
-            (i, c.definition)
+            (i, _nfc(c.definition))
             for i, c in enumerate(self.classes)
             if c.definition is not None
         ]
@@ -1984,7 +2014,7 @@ class FOLIO(_OntologyState):
         # use basic rapidfuzz convenience function for this
         results = []
         for _, score, search_index in self._basic_search(
-            definition, class_definitions, limit=limit, search_type="token"
+            _nfc(definition), class_definitions, limit=limit, search_type="token"
         ):
             results.append((self.classes[class_index[search_index]], score))
             if len(results) >= limit:
