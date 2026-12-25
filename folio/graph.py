@@ -177,20 +177,29 @@ def _store_prefix_cache(
         cache_map.pop(next(iter(cache_map)))
 
 
-# try to import rapidfuzz and marisa_trie with importlib; log if not able to.
+# Import each optional package on its own, so one that is absent or broken cannot
+# disable the others; log if not able to.
 try:
     if importlib.util.find_spec("rapidfuzz") is not None:
         import rapidfuzz
     else:
         LOGGER.warning("Disabling search functionality: rapidfuzz not found.")
         rapidfuzz = None
+except ImportError as e:
+    LOGGER.warning("Disabling search functionality: rapidfuzz failed: %s", e)
+    rapidfuzz = None
 
+try:
     if importlib.util.find_spec("marisa_trie") is not None:
         marisa_trie = importlib.import_module("marisa_trie")
     else:
         LOGGER.warning("Disabling search functionality: marisa_trie not found.")
         marisa_trie = None
+except ImportError as e:
+    LOGGER.warning("Disabling search functionality: marisa_trie failed: %s", e)
+    marisa_trie = None
 
+try:
     if importlib.util.find_spec("alea_llm_client") is not None:
         import alea_llm_client
         from alea_llm_client import get_llm_kwargs
@@ -203,9 +212,9 @@ try:
         alea_llm_client = None
         get_llm_kwargs = None
 except ImportError as e:
-    LOGGER.warning("Failed to check for search functionality: %s", e)
-    rapidfuzz = None
-    marisa_trie = None
+    LOGGER.warning("Disabling search functionality: alea_llm_client failed: %s", e)
+    alea_llm_client = None
+    get_llm_kwargs = None
 
 
 class _PrefixTrie(Protocol):
