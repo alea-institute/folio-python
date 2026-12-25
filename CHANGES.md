@@ -9,6 +9,22 @@ Unreleased
 * Fixed (kaos path): `search_by_definition` no longer returns arbitrary ties — `partial_token_set_ratio` scored 100 for any shared token such as "of"; on the labelled eval set definition hit@5 goes from 0.00 to 0.89
 * Changed (kaos path): scores remain 0-100, higher is better, best first, but are BM25-derived (relative to the best hit, scaled by its trigram Dice / query-word coverage; exact label match = 100) rather than RapidFuzz ratios. Empty or punctuation-only queries return `[]`
 * Added: `benchmarks/search_eval/` — 56 label + 28 definition queries with expected FOLIO IRIs and `run_eval.py` (hit@1, hit@5, MRR, latency, event-loop stall)
+* Fixed: a damaged cache file no longer breaks every later `FOLIO()` call. A cached ontology that is truncated, zero-filled, or otherwise not XML is downloaded once more, parsed, and only then replaced on disk; `load_cache()` returns `None` for a file that is not UTF-8 instead of raising `UnicodeDecodeError` (#69)
+* Fixed: `FOLIO()` loads when the cache folder cannot be created, read, or written, as in a container with a read-only home folder. It logs a warning and uses the download. Direct `load_cache()` and `save_cache()` calls still raise (#70)
+* Changed: `refresh()` also replaces the cached ontology on disk once the download has parsed, so later processes load the refreshed version. Graphs created with `use_cache=False` still leave the disk alone (#71)
+* Fixed: `dc:source` links and textual `rdfs:isDefinedBy` values are no longer dropped on load. On the published ontology, `OWLClass.source` is newly filled on 232 classes and `is_defined_by` on 250, with 520 more triples and none removed (#72)
+* Changed: RDF/XML and JSON-LD write `source` and `is_defined_by` as a link when the value is an absolute IRI and as text otherwise. In JSON-LD, a linked `dc:source` is `{"@id": ...}` and a textual `rdfs:isDefinedBy` is `{"@value": ...}`; code that expects plain strings there needs an update (#72)
+* Changed: JSON-LD `skos:altLabel` lists each label once, in its own role. Translations appear only with `@language`, and hidden labels only under `skos:hiddenLabel`, which matches RDF/XML. The key is absent when a class has no alternative labels, so read it with `.get()`. A label that the ontology declares both with and without a language keeps only the tagged form (#73)
+* Changed: without `kaos-nlp-core`, `search_by_definition()` orders equal scores by similarity to the whole definition instead of by position in the graph. On the 28 labelled definition queries, the right class reaches the first five results in 89%, up from 0%. Scores are unchanged; an uncached search takes longer, most visibly with small limits (#74)
+* Fixed: composed and decomposed accents ("é" as one character or two) match each other in `search_by_prefix()` and in RapidFuzz `search_by_label()` and `search_by_definition()`. Results keep the ontology's own spelling (#84, replacing #75)
+* Changed: RapidFuzz `search_by_label()` and `search_by_definition()` omit classes that score zero, so an empty or unmatched query returns `[]` or a short page instead of arbitrary classes (#76)
+* Fixed (kaos path): combining marks stay inside their word, so Hindi and Hebrew labels that differ only by vowel marks no longer count as exact matches for each other (#77)
+* Changed: `search_expanded()` returns no hits and skips the LLM when `limit` is zero or negative; it used to return one hit (#78)
+* Fixed: `query(branch=...)` accepts a `FOLIOTypes` member as well as its value or name (#79)
+* Fixed: `search_by_llm()` and `parallel_search_by_llm()` drop classes that the model names from outside the search set. The search set may be any iterable, including a generator (#85, replacing #80)
+* Docs: corrected the README's `[search]` requirements and default LLM model, the `FOLIO()` docstring's precedence for `llm_kwargs` over `effort` and `tier`, and the comments in `examples/basic_search.py` (#67)
+* Docs: `examples/llm_search.py` runs with one OpenAI API key and skips the Anthropic search when that key is absent (#81)
+* Dependencies: refreshed `uv.lock` within the declared ranges, including `lxml` 6.2.1, `pydantic` 2.14.4, and `httpx` 0.29.0. The ranges that installers use are unchanged (#82)
 
 Version 0.4.1 (2026-09-30)
 ---------------------------
