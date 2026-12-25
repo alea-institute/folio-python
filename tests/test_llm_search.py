@@ -188,3 +188,31 @@ async def test_parallel_search_globally_sorts_and_limits(llm_graph, include_reas
     )
     assert result == [expected]
     assert len(llm_graph.llm.requests) == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("include_reason", [False, True])
+async def test_parallel_search_returns_multi_branch_class_once(
+    llm_graph, include_reason
+):
+    """A class with parents in two search sets keeps its best score and one slot."""
+    llm_graph.llm = FakeModel(
+        [{"iri": FIRST, "relevance": 7, "explanation": "Weaker"}],
+        [
+            {"iri": FIRST, "relevance": 9, "explanation": "Stronger"},
+            {"iri": SECOND, "relevance": 5, "explanation": "Second reason"},
+        ],
+    )
+
+    result = await llm_graph.parallel_search_by_llm(
+        "question",
+        [[llm_graph[FIRST]], [llm_graph[FIRST], llm_graph[SECOND]]],
+        limit=2,
+        include_reason=include_reason,
+    )
+
+    expected = [
+        (llm_graph[FIRST], 9, "Stronger"),
+        (llm_graph[SECOND], 5, "Second reason"),
+    ]
+    assert result == (expected if include_reason else [row[:2] for row in expected])
