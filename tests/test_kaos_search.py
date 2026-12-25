@@ -1,6 +1,7 @@
 """kaos-nlp-core search backend: quality, GIL release, laziness and fallback."""
 
 import asyncio
+import gc
 import json
 import threading
 import time
@@ -189,6 +190,10 @@ def test_kaos_search_does_not_block_event_loop(real_graph, kaos_backend):
     # build both indices up front: the one-time build is not what is measured
     real_graph.search_by_label("warm up")
     real_graph.search_by_definition("warm up")
+    # Loading a graph leaves a full garbage collection nearly due, and one takes
+    # about 100 ms with a graph in memory. Do it now, for the same reason. The
+    # collector stays on, so searches that cause a collection still count.
+    gc.collect()
 
     async def run():
         worst = 0.0
