@@ -2142,6 +2142,7 @@ class FOLIO(_OntologyState):
         Returns:
             List[LLMSearchResult]: The list of search results with
                 the OWL class and score, plus the explanation when include_reason is True.
+                A class found in several search sets appears once, with its best score.
         """
         # skip if we don't have llm
         if self.llm is None:
@@ -2182,7 +2183,12 @@ class FOLIO(_OntologyState):
                 key=lambda x: -x[1],
             )
 
-            return search_results[:limit]
+            # A class can sit in several branches; keep only its best result.
+            distinct_results: Dict[str, LLMSearchResult] = {}
+            for search_result in search_results:
+                distinct_results.setdefault(search_result[0].iri, search_result)
+
+            return list(distinct_results.values())[:limit]
         except Exception as e:
             LOGGER.error("Error searching with LLM: %s", traceback.format_exc())
             raise RuntimeError("Error searching with LLM.") from e
