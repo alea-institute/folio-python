@@ -28,7 +28,7 @@ from collections.abc import Iterable, Sequence
 from copy import copy
 from dataclasses import replace
 from enum import Enum
-from functools import cache, lru_cache
+from functools import cache, lru_cache, partial
 from itertools import chain, islice
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -422,7 +422,12 @@ class FOLIO(_OntologyState):
         # parse the ontology
         LOGGER.info("Parsing FOLIO ontology...")
         start_time = time.time()
-        self.parse_owl(owl_buffer)
+        try:
+            self.parse_owl(owl_buffer)
+        except lxml.etree.XMLSyntaxError:
+            if not use_cache:
+                raise
+            self._replace_damaged_cache()
         end_time = time.time()
         LOGGER.info("Parsed FOLIO ontology in %.2f seconds", end_time - start_time)
 
@@ -452,6 +457,24 @@ class FOLIO(_OntologyState):
                 LOGGER.warning(
                     "Failed to initialize LLM model: %s", traceback.format_exc()
                 )
+
+    def _replace_damaged_cache(self) -> None:
+        """Parse a fresh download, then store it over an entry that is not XML."""
+        LOGGER.warning("The cached ontology is damaged; downloading it again")
+        load = partial(
+            FOLIO.load_owl,
+            source_type=self.source_type,
+            http_url=self.http_url,
+            github_repo_owner=self.github_repo_owner,
+            github_repo_name=self.github_repo_name,
+            github_repo_branch=self.github_repo_branch,
+        )
+        owl_buffer = load(use_cache=False)
+        self.parse_owl(owl_buffer)
+        try:
+            FOLIO.save_cache(buffer=owl_buffer, **load.keywords)
+        except OSError as e:
+            LOGGER.warning("Could not repair the ontology cache: %s", e)
 
     @staticmethod
     def list_branches(
@@ -522,7 +545,8 @@ class FOLIO(_OntologyState):
             github_repo_branch (str): The branch of the GitHub repository.
 
         Returns:
-            str | None: The raw ontology buffer, or None if the cache file does not exist.
+            str | None: The raw ontology buffer, or None if the cache file does not
+                exist or is not UTF-8 text.
         """
         # determine the cache file path
         if isinstance(cache_path, str):
@@ -550,8 +574,12 @@ class FOLIO(_OntologyState):
         # check if the cache file exists
         if cache_file_path.exists():
             LOGGER.info("Loaded ontology from cache: %s", cache_file_path)
-            with cache_file_path.open("rt", encoding="utf-8") as input_file:
-                return input_file.read()
+            try:
+                with cache_file_path.open("rt", encoding="utf-8") as input_file:
+                    return input_file.read()
+            except UnicodeDecodeError:
+                LOGGER.warning("Ignoring a damaged cache file: %s", cache_file_path)
+                return None
 
         # return None if the cache file does not exist
         LOGGER.info("Cache file does not exist: %s", cache_file_path)
