@@ -280,8 +280,7 @@ class OWLClass(BaseModel):
             see_also_element = lxml.etree.Element(
                 f"{{{NSMAP['rdfs']}}}seeAlso", nsmap=NSMAP
             )
-            # If it looks like a URI, add it as a resource attribute
-            if see_also.startswith("http"):
+            if _is_iri(see_also):
                 see_also_element.set(f"{{{NSMAP['rdf']}}}resource", see_also)
             else:
                 see_also_element.text = see_also
@@ -543,7 +542,7 @@ class OWLClass(BaseModel):
         if self.see_also:
             jsonld_data["rdfs:seeAlso"] = []
             for see_also in self.see_also:
-                if see_also.startswith("http"):
+                if _is_iri(see_also):
                     jsonld_data["rdfs:seeAlso"].append({"@id": see_also})
                 else:
                     jsonld_data["rdfs:seeAlso"].append(see_also)
