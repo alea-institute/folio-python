@@ -32,6 +32,7 @@ import importlib.util
 import os
 import re
 import threading
+import unicodedata
 from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 
 from folio.logger import get_logger
@@ -70,8 +71,19 @@ def kaos_enabled() -> bool:
 
 
 def tokenize_words(text: str) -> List[str]:
-    """Lowercase ``text`` and split it on any run of non-word characters."""
-    return [token for token in _TOKEN_SPLIT.split(text.casefold()) if token]
+    """Lowercase ``text`` and split it on any run of non-word characters.
+
+    Accents are composed first, and combining marks (Hindi vowel signs, Hebrew
+    points) stay in their word; ``\\W`` alone would split the word at each one.
+    """
+    folded = text.casefold()
+    if folded.isascii():
+        return [token for token in _TOKEN_SPLIT.split(folded) if token]
+    spaced = "".join(
+        char if char.isalnum() or unicodedata.category(char).startswith("M") else " "
+        for char in unicodedata.normalize("NFC", folded)
+    )
+    return [token for token in spaced.split() if any(map(str.isalnum, token))]
 
 
 def tokenize_trigrams(text: str) -> List[str]:
