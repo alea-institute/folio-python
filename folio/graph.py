@@ -300,9 +300,14 @@ def _nfc(text: str) -> str:
     return compose_accents(text) or text
 
 
+def _has_non_ascii(text: object) -> bool:
+    """Tell whether a text can have accents; the NaN of an empty cell cannot."""
+    return isinstance(text, str) and not text.isascii()
+
+
 def _accent_forms(prefix: str) -> List[str]:
-    """Return the prefix as given, then its composed and decomposed spellings."""
-    if not prefix:
+    """Return the text as given, then its composed and decomposed spellings."""
+    if not _has_non_ascii(prefix):
         return [prefix]
     return list(
         dict.fromkeys((prefix, _nfc(prefix), unicodedata.normalize("NFD", prefix)))
@@ -1740,13 +1745,19 @@ class FOLIO(_OntologyState):
         Returns:
             List[OWLClass]: The distinct OWL classes with the given label.
         """
-        indices = self.label_to_index.get(label, [])
+        index_maps = [self.label_to_index]
         if include_alt_labels:
-            indices = dict.fromkeys(
-                chain(indices, self.alt_label_to_index.get(label, []))
-            )
+            index_maps.append(self.alt_label_to_index)
 
-        return [self.classes[index] for index in indices]
+        return [
+            self.classes[index]
+            for index in dict.fromkeys(
+                index
+                for index_map in index_maps
+                for form in _accent_forms(label)
+                for index in index_map.get(form, ())
+            )
+        ]
 
     def get_properties_by_label(self, label: str) -> List[OWLObjectProperty]:
         """
@@ -1758,11 +1769,14 @@ class FOLIO(_OntologyState):
         Returns:
             List[OWLObjectProperty]: The list of OWL object properties with the given label.
         """
-        properties = [
+        return [
             self.object_properties[index]
-            for index in self.property_label_to_index.get(label, [])
+            for index in dict.fromkeys(
+                index
+                for form in _accent_forms(label)
+                for index in self.property_label_to_index.get(form, ())
+            )
         ]
-        return properties
 
     def get_by_alt_label(
         self, alt_label: str, include_hidden_labels: bool = True
@@ -1779,19 +1793,24 @@ class FOLIO(_OntologyState):
         Returns:
             List[OWLClass]: The distinct OWL classes with the given alternative label.
         """
-        indices: Iterable[int] = self.alt_label_to_index.get(alt_label, [])
+        forms = _accent_forms(alt_label)
+        matches = (
+            index
+            for form in forms
+            for index in self.alt_label_to_index.get(form, ())
+            if include_hidden_labels or (index, form) not in self._hidden_only_labels
+        )
         if include_hidden_labels:
-            indices = dict.fromkeys(
-                chain(indices, self.label_to_index.get(alt_label, []))
-            )
-        else:
-            indices = (
-                index
-                for index in indices
-                if (index, alt_label) not in self._hidden_only_labels
+            matches = chain(
+                matches,
+                (
+                    index
+                    for form in forms
+                    for index in self.label_to_index.get(form, ())
+                ),
             )
 
-        return [self.classes[index] for index in indices]
+        return [self.classes[index] for index in dict.fromkeys(matches)]
 
     def refresh(self) -> None:
         """
@@ -2985,6 +3004,8 @@ class FOLIO(_OntologyState):
         def _text_match(text: Optional[str], pattern: str) -> bool:
             if text is None:
                 return False
+            if match_mode != "regex" and _has_non_ascii(pattern):
+                text, pattern = _nfc(text), _nfc(pattern)
             if match_mode == "exact":
                 return text == pattern
             elif match_mode == "substring":
@@ -3104,6 +3125,8 @@ class FOLIO(_OntologyState):
         def _text_match(text: Optional[str], pattern: str) -> bool:
             if text is None:
                 return False
+            if match_mode != "regex" and _has_non_ascii(pattern):
+                text, pattern = _nfc(text), _nfc(pattern)
             if match_mode == "exact":
                 return text == pattern
             elif match_mode == "substring":

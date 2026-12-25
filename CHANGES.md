@@ -24,6 +24,7 @@ Unreleased
 * Fixed: composed and decomposed accents ("é" as one character or two) match each other in `search_by_prefix()` and in RapidFuzz `search_by_label()` and `search_by_definition()`. Results keep the ontology's own spelling (#84, replacing #75)
 * Performance: RapidFuzz searches compose the accents of the searched text once per graph instead of on every call. On the published ontology, a repeated `search_by_label()` takes 1.6 ms instead of 9 ms, and a repeated `search_by_definition()` 1.4 ms instead of 4.8 ms. Results are unchanged (#87)
 * Changed: RapidFuzz `search_by_label()` and `search_by_definition()` omit classes that score zero, so an empty or unmatched query returns `[]` or a short page instead of arbitrary classes (#76)
+* Fixed: composed and decomposed accents also match each other in `get_by_label()`, `get_by_alt_label()`, `get_properties_by_label()`, `query()`, and `query_properties()`. Regular expressions still match the text as stored (#99, replacing #93)
 * Fixed (kaos path): combining marks stay inside their word, so Hindi and Hebrew labels that differ only by vowel marks no longer count as exact matches for each other (#77)
 * Changed: `search_expanded()` returns no hits and skips the LLM when `limit` is zero or negative; it used to return one hit (#78)
 * Fixed: `query(branch=...)` accepts a `FOLIOTypes` member as well as its value or name (#79)
