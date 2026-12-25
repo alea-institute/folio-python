@@ -25,7 +25,7 @@ import time
 import traceback
 import unicodedata
 from collections import deque
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Iterator, Sequence
 from copy import copy
 from dataclasses import replace
 from enum import Enum
@@ -2512,6 +2512,15 @@ class FOLIO(_OntologyState):
             List[OWLObjectProperty]: A list of all OWL object properties.
         """
         return self.object_properties.copy()
+
+    def __iter__(self) -> Iterator[OWLClass]:
+        """
+        Iterate over the classes in the FOLIO ontology.
+
+        Returns:
+            Iterator[OWLClass]: The classes in graph order.
+        """
+        return iter(self.classes)
 
     def __len__(self) -> int:
         """
