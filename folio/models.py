@@ -5,6 +5,7 @@ OWL class/property models and immutable structural metadata for the FOLIO packag
 # pylint: disable=fixme,no-member,unsupported-assignment-operation,too-many-lines,too-many-public-methods
 
 # imports
+import re
 from dataclasses import dataclass
 from typing import Dict, List, Optional, Any
 
@@ -25,6 +26,14 @@ NSMAP: Dict[Optional[str], str] = {
     "skos": "http://www.w3.org/2004/02/skos/core#",
     "xml": "http://www.w3.org/XML/1998/namespace",
 }
+
+
+_ABSOLUTE_IRI = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*:\S+")
+
+
+def _is_iri(value: str) -> bool:
+    """Tell a link from prose: an absolute IRI has a scheme and no whitespace."""
+    return _ABSOLUTE_IRI.fullmatch(value) is not None
 
 
 @dataclass(frozen=True, slots=True)
@@ -218,7 +227,12 @@ class OWLClass(BaseModel):
             is_defined_by_element = lxml.etree.Element(
                 f"{{{NSMAP['rdfs']}}}isDefinedBy", nsmap=NSMAP
             )
-            is_defined_by_element.set(f"{{{NSMAP['rdf']}}}resource", self.is_defined_by)
+            if _is_iri(self.is_defined_by):
+                is_defined_by_element.set(
+                    f"{{{NSMAP['rdf']}}}resource", self.is_defined_by
+                )
+            else:
+                is_defined_by_element.text = self.is_defined_by
             owl_class.append(is_defined_by_element)
 
         # We no longer need to handle seeAlso restrictions separately since all seeAlso
@@ -332,7 +346,6 @@ class OWLClass(BaseModel):
             ("skos", "inScheme", self.in_scheme),
             ("dc", "identifier", self.identifier),
             ("dc", "description", self.description),
-            ("dc", "source", self.source),
             ("v1", "country", self.country),
         ):
             if value:
@@ -340,6 +353,16 @@ class OWLClass(BaseModel):
                     owl_class, f"{{{NSMAP[prefix]}}}{name}"
                 )
                 annotation.text = value
+
+        # add the source, which is a link or text
+        if self.source:
+            source_element = lxml.etree.SubElement(
+                owl_class, f"{{{NSMAP['dc']}}}source"
+            )
+            if _is_iri(self.source):
+                source_element.set(f"{{{NSMAP['rdf']}}}resource", self.source)
+            else:
+                source_element.text = self.source
 
         # return the XML element
         return owl_class
@@ -507,7 +530,11 @@ class OWLClass(BaseModel):
 
         # add the isDefinedBy
         if self.is_defined_by:
-            jsonld_data["rdfs:isDefinedBy"] = self.is_defined_by
+            jsonld_data["rdfs:isDefinedBy"] = (
+                self.is_defined_by
+                if _is_iri(self.is_defined_by)
+                else {"@value": self.is_defined_by}
+            )
 
         # add the seeAlso
         if self.see_also:
@@ -584,7 +611,9 @@ class OWLClass(BaseModel):
 
         # add dc source
         if self.source:
-            jsonld_data["dc:source"] = self.source
+            jsonld_data["dc:source"] = (
+                {"@id": self.source} if _is_iri(self.source) else self.source
+            )
 
         # add v1 country
         if self.country:

@@ -821,6 +821,14 @@ class FOLIO(_OntologyState):
 
                     # add triple
                     self.triples.append((owl_class.iri, "rdfs:isDefinedBy", defined_by))
+                elif child.text and child.text.strip():
+                    # Some isDefinedBy elements describe the origin in prose;
+                    # a reference on the same class takes precedence.
+                    if owl_class.is_defined_by is None:
+                        owl_class.is_defined_by = child.text
+
+                    # add triple
+                    self.triples.append((owl_class.iri, "rdfs:isDefinedBy", child.text))
             elif child.tag == self.get_ns_tag("rdfs", "seeAlso"):
                 # set see also
                 see_also = child.attrib.get(self.get_ns_tag("rdf", "resource"), None)
@@ -961,14 +969,21 @@ class FOLIO(_OntologyState):
 
                 # add triple
                 self.triples.append((owl_class.iri, "dc:description", child.text))
-            elif (
-                child.tag == self.get_ns_tag("dc", "source") and child.text is not None
-            ):
-                # set source
-                owl_class.source = child.text
+            elif child.tag == self.get_ns_tag("dc", "source"):
+                source = child.attrib.get(self.get_ns_tag("rdf", "resource"), None)
+                if source:
+                    # Many sources are links; text on the same class takes precedence.
+                    if owl_class.source is None:
+                        owl_class.source = source
 
-                # add triple
-                self.triples.append((owl_class.iri, "dc:source", child.text))
+                    # add triple
+                    self.triples.append((owl_class.iri, "dc:source", source))
+                elif child.text is not None:
+                    # set source
+                    owl_class.source = child.text
+
+                    # add triple
+                    self.triples.append((owl_class.iri, "dc:source", child.text))
             elif (
                 child.tag == self.get_ns_tag("v1", "country") and child.text is not None
             ):
