@@ -18,6 +18,7 @@ import asyncio
 import hashlib
 import importlib.util
 import json
+import math
 import os
 import threading
 import time
@@ -221,6 +222,20 @@ class _PrefixTrie(Protocol):
 
 
 LLMSearchResult = Tuple[OWLClass, int | float] | Tuple[OWLClass, int | float, str]
+
+
+def _parse_relevance(value: object) -> int | float:
+    """Read an LLM relevance score, scoring anything but a finite number as 0."""
+    if isinstance(value, str):
+        try:
+            value = float(value)
+        except ValueError:
+            return 0
+        value = int(value) if value.is_integer() else value
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return 0
+    # isfinite() overflows on an int too large for a float; every int is finite.
+    return value if isinstance(value, int) or math.isfinite(value) else 0
 
 
 # pylint: disable=too-many-instance-attributes
@@ -2094,24 +2109,31 @@ class FOLIO(_OntologyState):
             else:
                 llm_results = []
 
-            # filter and return the results
+            # filter and return the results, skipping malformed items
             seen_iris = set()
             search_results: List[LLMSearchResult] = []
-            for result in llm_results:
+            for result in llm_results if isinstance(llm_results, list) else []:
+                if not isinstance(result, dict):
+                    continue
                 iri = result.get("iri", None)
-                if iri and iri not in seen_iris and iri in self.iri_to_index:
+                if (
+                    isinstance(iri, str)
+                    and iri not in seen_iris
+                    and iri in self.iri_to_index
+                ):
                     seen_iris.add(iri)
                     owl_class = self.classes[self.iri_to_index[iri]]
+                    relevance = _parse_relevance(result.get("relevance", 0))
                     if include_reason:
                         search_results.append(
                             (
                                 owl_class,
-                                result.get("relevance", 0),
+                                relevance,
                                 result.get("explanation", ""),
                             )
                         )
                     else:
-                        search_results.append((owl_class, result.get("relevance", 0)))
+                        search_results.append((owl_class, relevance))
 
             return sorted(search_results, key=lambda x: -x[1])[:limit]
         except Exception as e:
