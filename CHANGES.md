@@ -27,6 +27,7 @@ Unreleased
 * Changed: RapidFuzz `search_by_label()` and `search_by_definition()` omit classes that score zero, so an empty or unmatched query returns `[]` or a short page instead of arbitrary classes (#76)
 * Fixed: composed and decomposed accents also match each other in `get_by_label()`, `get_by_alt_label()`, `get_properties_by_label()`, `query()`, and `query_properties()`. Regular expressions still match the text as stored (#99, replacing #93)
 * Fixed (kaos path): combining marks stay inside their word, so Hindi and Hebrew labels that differ only by vowel marks no longer count as exact matches for each other (#77)
+* Fixed (kaos path): `search_by_label(None)` and `search_by_definition(None)` return `[]`, as they do with RapidFuzz, instead of raising `AttributeError` (#95)
 * Changed: `search_expanded()` returns no hits and skips the LLM when `limit` is zero or negative; it used to return one hit (#78)
 * Fixed: `query(branch=...)` accepts a `FOLIOTypes` member as well as its value or name (#79)
 * Fixed: `for owl_class in folio` visits each class once and stops. It used to yield `None` forever after the last class (#91)
