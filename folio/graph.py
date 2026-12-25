@@ -19,6 +19,7 @@ import hashlib
 import importlib.util
 import json
 import os
+import threading
 import time
 import traceback
 from collections import deque
@@ -168,13 +169,18 @@ def _get_ontology(client: httpx.Client, url: str) -> httpx.Response:
     return client.get(url)
 
 
+# Choosing and evicting the oldest prefix entry takes several dict operations.
+_PREFIX_CACHE_LOCK = threading.Lock()
+
+
 def _store_prefix_cache(
     cache_map: Dict[str, List[OWLClass]], key: str, classes: List[OWLClass]
 ) -> None:
     """Store one prefix-search result and evict the oldest entry at capacity."""
-    cache_map[key] = classes
-    while len(cache_map) > DEFAULT_SEARCH_CACHE_SIZE:
-        cache_map.pop(next(iter(cache_map)))
+    with _PREFIX_CACHE_LOCK:
+        cache_map[key] = classes
+        while len(cache_map) > DEFAULT_SEARCH_CACHE_SIZE:
+            cache_map.pop(next(iter(cache_map)))
 
 
 # try to import rapidfuzz and marisa_trie with importlib; log if not able to.
@@ -1659,12 +1665,13 @@ class FOLIO(_OntologyState):
                 lowercase trie.
 
         Returns:
-            List[OWLClass]: The list of OWL classes whose labels start with
+            List[OWLClass]: A fresh list of OWL classes whose labels start with
                 the prefix, sorted by descending relevance with no duplicates.
+                Callers can modify the list independently.
         """
         if case_sensitive:
-            return self._search_by_prefix_sensitive(prefix)
-        return self._search_by_prefix_insensitive(prefix)
+            return list(self._search_by_prefix_sensitive(prefix))
+        return list(self._search_by_prefix_insensitive(prefix))
 
     def _rank_prefix_matches(
         self, keys: Iterable[str], prefix: str, case_sensitive: bool
@@ -1698,8 +1705,11 @@ class FOLIO(_OntologyState):
         return [self.classes[index] for index in indices]
 
     def _search_by_prefix_sensitive(self, prefix: str) -> List[OWLClass]:
-        if prefix in self._prefix_cache:
-            return self._prefix_cache[prefix]
+        # A refresh during this search replaces the cache; keep old results out of it.
+        cache_map = self._prefix_cache
+        cached = cache_map.get(prefix)
+        if cached is not None:
+            return cached
 
         if self._label_trie is not None:
             keys: Iterable[str] = self._label_trie.keys(prefix)
@@ -1710,13 +1720,15 @@ class FOLIO(_OntologyState):
                 if label.startswith(prefix)
             )
         classes = self._rank_prefix_matches(keys, prefix, case_sensitive=True)
-        _store_prefix_cache(self._prefix_cache, prefix, classes)
+        _store_prefix_cache(cache_map, prefix, classes)
         return classes
 
     def _search_by_prefix_insensitive(self, prefix: str) -> List[OWLClass]:
         folded = prefix.casefold()
-        if folded in self._ci_prefix_cache:
-            return self._ci_prefix_cache[folded]
+        cache_map = self._ci_prefix_cache
+        cached = cache_map.get(folded)
+        if cached is not None:
+            return cached
 
         if marisa_trie is not None and self._lowercase_label_trie is not None:
             original_keys = (
@@ -1731,7 +1743,7 @@ class FOLIO(_OntologyState):
                 if label.casefold().startswith(folded)
             )
         classes = self._rank_prefix_matches(original_keys, folded, case_sensitive=False)
-        _store_prefix_cache(self._ci_prefix_cache, folded, classes)
+        _store_prefix_cache(cache_map, folded, classes)
         return classes
 
     @staticmethod
