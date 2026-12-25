@@ -27,7 +27,7 @@ from copy import copy
 from dataclasses import replace
 from enum import Enum
 from functools import cache, lru_cache
-from itertools import chain
+from itertools import chain, islice
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from typing import Dict, List, Literal, Optional, Protocol, Tuple
@@ -270,6 +270,7 @@ class _OntologyState:
         self._ci_prefix_cache: Dict[str, List[OWLClass]] = {}
         self._prefix_rank_bonus: List[float] = []
         self._kaos_indices = kaos_search.KaosSearchIndices()
+        self._fuzzy_corpora: Dict[str, Tuple[str, ...]] = {}
         self.triples: List[Tuple[str, str, str]] = []
 
     def _set_triple_snapshot(self, triples: Tuple[Tuple[str, str, str], ...]) -> None:
@@ -1773,6 +1774,14 @@ class FOLIO(_OntologyState):
             key=lambda x: (-x[1], len(x[0])),
         )
 
+    def _shared_corpus(self, name: str, texts: Tuple[str, ...]) -> Tuple[str, ...]:
+        """Return one tuple for equal texts, so cached searches share its memory."""
+        shared = self._fuzzy_corpora.get(name)
+        if shared == texts:
+            return shared
+        self._fuzzy_corpora[name] = texts
+        return texts
+
     def search_by_label(
         self, label: str, include_alt_labels: bool = True, limit: int = 10
     ) -> List[Tuple[OWLClass, int | float]]:
@@ -1807,17 +1816,46 @@ class FOLIO(_OntologyState):
             return []
 
         search_labels = (
-            tuple(chain(self.label_to_index, self.alt_label_to_index))
+            self._shared_corpus(
+                "all labels", tuple(chain(self.label_to_index, self.alt_label_to_index))
+            )
             if include_alt_labels
-            else tuple(self.label_to_index)
+            else self._shared_corpus("primary labels", tuple(self.label_to_index))
         )
 
         results: list[tuple[OWLClass, int | float, int]] = []
         seen_classes: set[str] = set()
-        while search_labels:
+        fetch = kaos_search.overfetch(limit)
+        hits = self._basic_search(label, search_labels, limit=fetch)
+        ranked = sorted(hits, key=lambda hit: (-hit[1], hit[2]))
+        while True:
+            # Skip aliases of classes already returned before filling open slots.
             remaining = limit - len(results)
-            hits = self._basic_search(label, search_labels, limit=remaining)
-            for search_label, score, _ in hits:
+            batch = list(
+                islice(
+                    (
+                        hit
+                        for hit in ranked
+                        if any(
+                            label_class.iri not in seen_classes
+                            for label_class in self.get_by_label(
+                                hit[0], include_alt_labels
+                            )
+                        )
+                    ),
+                    remaining,
+                )
+            )
+            if len(batch) < remaining and len(hits) == fetch:
+                # Those aliases used up the page, so read further down the ranking.
+                fetch *= 4
+                hits = self._basic_search(label, search_labels, limit=fetch)
+                ranked = sorted(hits, key=lambda hit: (-hit[1], hit[2]))
+                continue
+
+            for search_label, score, _ in sorted(
+                batch, key=lambda hit: (-hit[1], len(hit[0]))
+            ):
                 for label_class in self.get_by_label(search_label, include_alt_labels):
                     if label_class.iri in seen_classes:
                         continue
@@ -1828,20 +1866,8 @@ class FOLIO(_OntologyState):
                 if len(results) == limit:
                     break
 
-            if len(results) == limit or len(hits) < remaining:
+            if len(results) == limit or len(batch) < remaining:
                 break
-
-            # Discard aliases of classes already returned before filling open slots.
-            search_labels = tuple(
-                search_label
-                for search_label in search_labels
-                if any(
-                    label_class.iri not in seen_classes
-                    for label_class in self.get_by_label(
-                        search_label, include_alt_labels
-                    )
-                )
-            )
 
         # Apply _basic_search's tie rule across batches as well.
         results.sort(key=lambda hit: (-hit[1], hit[2]))
@@ -1884,6 +1910,7 @@ class FOLIO(_OntologyState):
         if not definitions:
             return []
         class_index, class_definitions = zip(*definitions)
+        class_definitions = self._shared_corpus("definitions", class_definitions)
 
         # use basic rapidfuzz convenience function for this
         results = []
