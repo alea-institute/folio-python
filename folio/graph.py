@@ -160,13 +160,40 @@ DEFAULT_SEARCH_CACHE_SIZE: int = 128
 LOGGER = get_logger(__name__)
 
 
+# Ontology download limits, in seconds. The read limit covers each wait for data, not
+# the whole transfer, so a slow download that keeps moving never hits it.
+DOWNLOAD_TIMEOUT = httpx.Timeout(30.0, connect=10.0)
+
+# One retry follows each delay, so a download makes at most four attempts.
+DOWNLOAD_RETRY_DELAYS: Tuple[float, ...] = (1.0, 2.0, 4.0)
+
+# Gateway errors that usually clear on their own. Never add a 4xx status here.
+DOWNLOAD_RETRY_STATUSES = frozenset({502, 503, 504})
+
+
 def _get_ontology(client: httpx.Client, url: str) -> httpx.Response:
-    """Retry an ontology GET after transient transport failures."""
-    for delay in (0.25, 0.5):
+    """
+    GET the ontology, retrying transient failures.
+
+    Timeouts, dropped connections, and HTTP 502, 503, or 504 responses are retried after
+    each delay in DOWNLOAD_RETRY_DELAYS. The last attempt's exception or response reaches
+    the caller. Every other status, including all 4xx, returns at once.
+    """
+    for delay in DOWNLOAD_RETRY_DELAYS:
         try:
-            return client.get(url)
-        except (httpx.TimeoutException, httpx.NetworkError, httpx.RemoteProtocolError):
-            time.sleep(delay)
+            response = client.get(url)
+        except (
+            httpx.TimeoutException,
+            httpx.NetworkError,
+            httpx.RemoteProtocolError,
+        ) as e:
+            reason = type(e).__name__
+        else:
+            if response.status_code not in DOWNLOAD_RETRY_STATUSES:
+                return response
+            reason = f"HTTP {response.status_code}"
+        LOGGER.warning("Ontology download failed (%s); retrying in %ss", reason, delay)
+        time.sleep(delay)
     return client.get(url)
 
 
@@ -598,6 +625,9 @@ class FOLIO(_OntologyState):
         """
         Load the FOLIO ontology in OWL format from a GitHub repository.
 
+        Transient failures are retried up to three times, after 1, 2, and 4 seconds. Each
+        attempt allows 10 seconds to connect and 30 seconds for each wait for data.
+
         Args:
             repo_owner (str): The owner of the GitHub repository.
             repo_name (str): The name of the GitHub repository.
@@ -609,7 +639,7 @@ class FOLIO(_OntologyState):
         # Load the ontology from the GitHub URL
         try:
             # setup client in context handler and make the request
-            with httpx.Client() as client:
+            with httpx.Client(timeout=DOWNLOAD_TIMEOUT) as client:
                 LOGGER.info(
                     "Loading ontology from %s/%s/%s", repo_owner, repo_name, repo_branch
                 )
@@ -630,6 +660,9 @@ class FOLIO(_OntologyState):
         """
         Load the FOLIO ontology in OWL format from an HTTP URL.
 
+        Transient failures are retried up to three times, after 1, 2, and 4 seconds. Each
+        attempt allows 10 seconds to connect and 30 seconds for each wait for data.
+
         Args:
             http_url (str): The HTTP URL for the ontology.
         """
@@ -639,7 +672,9 @@ class FOLIO(_OntologyState):
         # Load the ontology from the HTTP URL
         try:
             # setup client in context handler and make the request
-            with httpx.Client(follow_redirects=True) as client:
+            with httpx.Client(
+                timeout=DOWNLOAD_TIMEOUT, follow_redirects=True
+            ) as client:
                 LOGGER.info("Loading ontology from %s", http_url)
                 response = _get_ontology(client, http_url)
 
