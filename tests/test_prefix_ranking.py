@@ -1,6 +1,8 @@
 """Offline ranking contracts, exercised through both optional prefix backends."""
 
 import importlib
+import linecache
+import sys
 
 import pytest
 
@@ -489,3 +491,34 @@ def test_ambiguous_resource_operand_cannot_promote_location(
     )
     expected = ["z", "a"] if promotes else ["a", "z"]
     assert results(graph, "Pla", case_sensitive) == [iri(name) for name in expected]
+
+
+def test_ranking_table_searches_only_around_location_links(local_graph):
+    """Every load builds the table, so its cost must not follow the class count."""
+    graph = local_graph(
+        concept("location", parents=(FOLIO_TYPE_IRIS[FOLIOTypes.LOCATION],))
+        + concept(FOLIO_TYPE_IRIS[FOLIOTypes.LOCATION])
+        + concept("court", extra=restriction("location"))
+        + "".join(concept(f"plain-{number}") for number in range(200))
+    )
+    searches = 0
+
+    def count(frame, event, _):
+        nonlocal searches
+        code = frame.f_code
+        if code.co_filename != folio.graph.__file__:
+            return None
+        if event == "line":
+            line = linecache.getline(code.co_filename, frame.f_lineno)
+            searches += ".findall(" in line
+        return count
+
+    previous = sys.gettrace()
+    sys.settrace(count)
+    try:
+        graph._build_prefix_rank_bonus()
+    finally:
+        sys.settrace(previous)
+    # depth two, a low-utility branch, and one reference
+    assert bonus(graph, "location") == pytest.approx(5 / 3 - 2 + 5 / 2)
+    assert 0 < searches < 10
