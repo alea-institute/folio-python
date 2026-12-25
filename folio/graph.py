@@ -683,16 +683,16 @@ class FOLIO(_OntologyState):
                     "Invalid source type. Must be either 'github' or 'http'."
                 )
 
-        # Save the ontology to the cache
-        if use_cache:
-            FOLIO.save_cache(
-                buffer=owl_buffer,
-                source_type=source_type,
-                http_url=http_url,
-                github_repo_owner=github_repo_owner,
-                github_repo_name=github_repo_name,
-                github_repo_branch=github_repo_branch,
-            )
+            # Save the downloaded ontology; a cache hit is already on disk
+            if use_cache:
+                FOLIO.save_cache(
+                    buffer=owl_buffer,
+                    source_type=source_type,
+                    http_url=http_url,
+                    github_repo_owner=github_repo_owner,
+                    github_repo_name=github_repo_name,
+                    github_repo_branch=github_repo_branch,
+                )
 
         return owl_buffer
 
