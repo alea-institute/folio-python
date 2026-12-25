@@ -228,7 +228,8 @@ match. The composition also returns `[]` if either class selection is empty.
   structural filters can be used alone. `query_properties()` has no `branch` or
   `any_text` argument, so the composed recipe passes selected class IRIs to it.
 - **Branches select descendants.** Branch enum names (such as `AREA_OF_LAW`) and
-  values (such as `Area of Law`) are case-insensitive strings. Branch and
+  values (such as `Area of Law`) are case-insensitive strings. A `FOLIOTypes`
+  member (such as `FOLIOTypes.AREA_OF_LAW`) works as well. Branch and
   `parent_iri` filters exclude the root and traverse descendants up to the current
   maximum depth of 16. An unknown branch produces `[]`.
 - **Property endpoints are explicit declarations.** Both `domain_iri` and

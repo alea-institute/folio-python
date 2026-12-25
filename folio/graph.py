@@ -883,7 +883,7 @@ class FOLIO(_OntologyState):
             node (lxml.etree._Element): The node element.
 
         Returns:
-            OWLClass | None: The parsed OWL class, or None if the class is invalid.
+            None. A valid class joins `classes`; an invalid one is skipped.
         """
         # get the rdf:about
         iri = node.attrib.get(self.get_ns_tag("rdf", "about"), None)
@@ -1398,7 +1398,7 @@ class FOLIO(_OntologyState):
             buffer (str | bytes): The raw ontology buffer; bytes must be UTF-8.
 
         Returns:
-            lxml.etree.ElementTree: The parsed ontology tree.
+            None. The parsed classes, properties, and triples join this graph.
 
         Raises:
             lxml.etree.XMLSyntaxError: If the buffer is not well-formed XML.
@@ -2750,7 +2750,7 @@ class FOLIO(_OntologyState):
         Get the FOLIO branches in the FOLIO ontology.
 
         Returns:
-            List[OWLClass]: The list of FOLIO branches.
+            Dict[FOLIOTypes, List[OWLClass]]: The classes of each branch.
         """
         return {
             folio_type: self.get_children(folio_type_iri, max_depth=max_depth)

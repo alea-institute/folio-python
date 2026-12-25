@@ -1,54 +1,106 @@
 Unreleased
 ---------------------------
-* Added: read-only `OWLNode` snapshots through `FOLIO.datatype_properties`, `annotation_properties`, `named_individuals`, and `rdf_descriptions`, preserving nested metadata without changing existing classes, object properties, indexes, or triples.
-* Fixed: ontology downloads from GitHub or a custom URL survive transient failures. Timeouts, dropped connections, and HTTP 502, 503, or 504 responses are retried up to three times, after 1, 2, and 4 seconds; 4xx responses are never retried. Each attempt allows 10 seconds to connect and 30 seconds for each wait for data, in place of the `httpx` default of 5 seconds. The final error is unchanged
-* Fixed: `FOLIO.get_ns_tag()` caches at most 128 tags. It kept every distinct argument for the life of the process (#96)
-* Fixed: `FOLIO.list_branches()` uses `GITHUB_TOKEN` or `GH_TOKEN` when available. The CI pytest step uses the GitHub Actions token to avoid anonymous API rate limits.
-* Changed: `search_by_prefix()` ranks results by relevance in both case modes: primary labels before aliases, exact matches before prefixes within each group, then bounded preferences for shorter labels, shallower ontology depth, and location-reference prominence, with a penalty for low-utility branches. Ties use canonical IRI. California now ranks above Caldas for `Cal`, and Tax Law ranks first for `Tax`; the 128-entry caches and public signature are unchanged (#17)
-* Added: `FOLIO.search_expanded(query, limit=10, include_definitions=True, max_expansions=8, timeout=10.0)` (async) and `folio/expansion.py` — LLM query expansion for natural-language queries. One `self.llm.json_async` call (with `self.llm_kwargs`) returns 5-10 synonyms / legal terms of art; they are validated (dedupe, strip, length caps, original dropped), cached in a bounded LRU keyed on the normalised query, and identical concurrent requests share one call. The original query and each expansion are searched with the public `search_by_label` / `search_by_definition` in worker threads and merged by IRI with score-weighted reciprocal rank fusion (k=60, original query 2x, later expansions decayed, definitions 0.5x); label hits for the original query scoring >= 92 stay first. Returns `ExpandedSearchResult` (hits with `score` and `matched_via`, `expansions`, `expansion_source` "llm"/"cache"/"none", token `usage`). LLM missing, erroring, timing out or returning garbage degrades to plain search and never raises; three consecutive failures skip the LLM for 30 s
-* Added: `benchmarks/expansion_eval/` — 34 lawyer-style queries with expected IRIs, recorded LLM and kaos-lexicon expansions, and `run_eval.py` (offline replay, `--live` for latency/tokens)
-* Added: optional `[kaos]` extra (`kaos-nlp-core`, Python >= 3.13 via environment marker). When installed, `search_by_label` uses a character-trigram BM25 index over labels (plus alt/preferred labels when `include_alt_labels=True`) with exact normalized matches ranked first, and `search_by_definition` uses a word BM25 index over definitions. Indices are built lazily once per `FOLIO` instance under a lock and dropped by `refresh()`; queries release the GIL. Without the extra, behaviour is unchanged. `FOLIO_SEARCH_BACKEND=rapidfuzz` forces the RapidFuzz path
-* Fixed (kaos path): `search_by_definition` no longer returns arbitrary ties — `partial_token_set_ratio` scored 100 for any shared token such as "of"; on the labelled eval set definition hit@5 goes from 0.00 to 0.89
-* Changed (kaos path): scores remain 0-100, higher is better, best first, but are BM25-derived (relative to the best hit, scaled by its trigram Dice / query-word coverage; exact label match = 100) rather than RapidFuzz ratios. Empty or punctuation-only queries return `[]`
-* Fixed (kaos path): equal scores keep graph order, so a repeated search returns the same page. `kaos-nlp-core` returns ties in random order, which also changed the hits and scores of `search_expanded()` from one call to the next (#90)
-* Added: `benchmarks/search_eval/` — 56 label + 28 definition queries with expected FOLIO IRIs and `run_eval.py` (hit@1, hit@5, MRR, latency, event-loop stall)
-* Fixed: `search_by_prefix()` returns a new list each time. It returned the cached list itself, so a caller that changed it changed later results. A search that `refresh()` overtakes no longer stores old results, and concurrent evictions no longer collide (#54)
-* Fixed: `get_by_label()`, `get_by_alt_label()`, and `get_properties_by_label()` return each match once; 8,924 of 70,391 labels returned duplicates. `include_hidden_labels=False` now leaves hidden labels out (#55)
-* Fixed: RDF/XML export writes history notes, editorial notes, schemes, identifiers, descriptions, sources, and countries, and writes each label once. All 18,323 classes now survive a round trip, up from 13,079 (#56)
-* Changed: `search_by_label()`, `search_by_definition()`, and the LLM searches return `[]` for a zero or negative limit on every backend, and the LLM searches make no provider call (#57)
-* Fixed: `parallel_search_by_llm()` returns a class found in several search sets once, with its best score (#58)
-* Fixed: an ontology that starts with an XML encoding declaration parses (#59)
-* Fixed: a load from the cache no longer rewrites the cache file; reading it takes 59 ms instead of 132 ms (#60)
-* Changed: `get_triples_by_subject()`, `get_triples_by_predicate()`, `get_triples_by_object()`, and `find_connections()` use indexes built on first use. 306 subject queries fall from 1,156 ms to 0.6 ms; the indexes take 16.8 MB, and the first query takes longer (#61)
-* Fixed: `load_config()` honours `use_cache` (#62)
-* Changed: cached fuzzy searches share one tuple of texts instead of keeping a copy each, which cuts their memory from 81.3 MB to 1.5 MB (#63)
-* Fixed: an optional search package that is missing or fails to import no longer disables the others or raises `NameError` (#64)
-* Changed: `to_jsonld()` writes a valid JSON-LD context. The default vocabulary moves from the `None` key to `@vocab`, so code that reads `["@context"][None]` must read `["@context"]["@vocab"]`. `rdfs:isDefinedBy` links are references (#65)
-* Fixed: `search_by_llm()` skips malformed items in a model's reply instead of failing. Numeric strings count as numbers, and any other unusable relevance scores 0 (#66)
-* Fixed: a damaged cache file no longer breaks every later `FOLIO()` call. A cached ontology that is truncated, zero-filled, or otherwise not XML is downloaded once more, parsed, and only then replaced on disk; `load_cache()` returns `None` for a file that is not UTF-8 instead of raising `UnicodeDecodeError` (#69)
-* Changed: a document that is XML but not RDF/XML, such as a sign-in or maintenance page served with status 200, raises `NotAnOntologyError` (a `ValueError`) instead of loading as an empty graph. A cached page is downloaded again, and `refresh()` keeps the live graph (#92)
-* Fixed: `FOLIO()` loads when the cache folder cannot be created, read, or written, as in a container with a read-only home folder. It logs a warning and uses the download. Direct `load_cache()` and `save_cache()` calls still raise (#70)
-* Changed: `refresh()` also replaces the cached ontology on disk once the download has parsed, so later processes load the refreshed version. Graphs created with `use_cache=False` still leave the disk alone (#71)
-* Fixed: calling `parse_owl()` on a loaded graph adds the new ontology without repeating existing entries in `parent_class_of` and `class_edges`, and kaos searches include the new classes (#94)
-* Fixed: `dc:source` links and textual `rdfs:isDefinedBy` values are no longer dropped on load. On the published ontology, `OWLClass.source` is newly filled on 232 classes and `is_defined_by` on 250, with 520 more triples and none removed (#72)
-* Changed: RDF/XML and JSON-LD write `source` and `is_defined_by` as a link when the value is an absolute IRI and as text otherwise. In JSON-LD, a linked `dc:source` is `{"@id": ...}` and a textual `rdfs:isDefinedBy` is `{"@value": ...}`; code that expects plain strings there needs an update (#72)
-* Changed: JSON-LD `skos:altLabel` lists each label once, in its own role. Translations appear only with `@language`, and hidden labels only under `skos:hiddenLabel`, which matches RDF/XML. The key is absent when a class has no alternative labels, so read it with `.get()`. A label that the ontology declares both with and without a language keeps only the tagged form (#73)
-* Changed: without `kaos-nlp-core`, `search_by_definition()` orders equal scores by similarity to the whole definition instead of by position in the graph. On the 28 labelled definition queries, the right class reaches the first five results in 89%, up from 0%. Scores are unchanged; an uncached search takes longer, most visibly with small limits (#74)
-* Performance: RapidFuzz `search_by_definition()` finds the definitions that share a word with the query through an index, and compares only those that can still reach the page. On the published ontology, the median uncached search takes 8 ms with a limit of one and 20 ms with a limit of ten, instead of about 155 ms. The first search of each graph also builds the index, in about 200 ms. Results are unchanged (#98, replacing #88)
-* Changed: without `kaos-nlp-core`, `search_by_definition()` breaks ties between equally similar definitions differently: one that defines the query itself comes first, then those that use the whole query earliest, then the shortest. "Book" now returns "Book" first instead of "Copyright Clause". With 900 published labels as queries, the labelled class comes first in 74%, up from 62%. Scores are unchanged (#100, replacing #89)
-* Fixed: composed and decomposed accents ("é" as one character or two) match each other in `search_by_prefix()` and in RapidFuzz `search_by_label()` and `search_by_definition()`. Results keep the ontology's own spelling (#84, replacing #75)
-* Performance: RapidFuzz searches compose the accents of the searched text once per graph instead of on every call. On the published ontology, a repeated `search_by_label()` takes 1.6 ms instead of 9 ms, and a repeated `search_by_definition()` 1.4 ms instead of 4.8 ms. Results are unchanged (#87)
-* Changed: RapidFuzz `search_by_label()` and `search_by_definition()` omit classes that score zero, so an empty or unmatched query returns `[]` or a short page instead of arbitrary classes (#76)
-* Fixed: composed and decomposed accents also match each other in `get_by_label()`, `get_by_alt_label()`, `get_properties_by_label()`, `query()`, and `query_properties()`. Regular expressions still match the text as stored (#99, replacing #93)
-* Fixed (kaos path): combining marks stay inside their word, so Hindi and Hebrew labels that differ only by vowel marks no longer count as exact matches for each other (#77)
-* Fixed (kaos path): `search_by_label(None)` and `search_by_definition(None)` return `[]`, as they do with RapidFuzz, instead of raising `AttributeError` (#95)
-* Changed: `search_expanded()` returns no hits and skips the LLM when `limit` is zero or negative; it used to return one hit (#78)
-* Fixed: `query(branch=...)` accepts a `FOLIOTypes` member as well as its value or name (#79)
-* Fixed: `for owl_class in folio` visits each class once and stops. It used to yield `None` forever after the last class (#91)
-* Fixed: `search_by_llm()` and `parallel_search_by_llm()` drop classes that the model names from outside the search set. The search set may be any iterable, including a generator (#85, replacing #80)
-* Docs: corrected the README's `[search]` requirements and default LLM model, the `FOLIO()` docstring's precedence for `llm_kwargs` over `effort` and `tier`, and the comments in `examples/basic_search.py` (#67)
-* Docs: `examples/llm_search.py` runs with one OpenAI API key and skips the Anthropic search when that key is absent (#81)
-* Dependencies: refreshed `uv.lock` within the declared ranges, including `lxml` 6.2.1, `pydantic` 2.14.4, and `httpx` 0.29.0. The ranges that installers use are unchanged (#82)
+Every comparison is with version 0.4.2.
+
+### Behavior changes
+
+These can change what existing code receives. Start here when upgrading.
+
+* `to_jsonld()` writes a valid context. The default vocabulary moves from the `None` key to `@vocab`, so code that reads `["@context"][None]` must read `["@context"]["@vocab"]`. `rdfs:isDefinedBy` links are references (#65)
+* `to_jsonld()` lists each label once, in its own role. Translations appear only with `@language`, and hidden labels only under `skos:hiddenLabel`. `skos:altLabel` is now absent also when a class's only alternative label is hidden, as on 4,065 classes, so read it with `.get()`. A label declared both with and without a language keeps only the tagged form (#73)
+* `to_jsonld()` and `to_owl_xml()` write `source` and `is_defined_by` as a link when the value is an absolute IRI and as text otherwise. In JSON-LD, a linked `dc:source` is `{"@id": ...}`, and a textual `rdfs:isDefinedBy` is `{"@value": ...}` (#72)
+* `get_children()`, `get_parents()`, `get_subgraph()`, and the branch getters return each class once. A class with several parents used to appear several times, so counts fall: `get_areas_of_law()` returns 161 classes instead of 174. The order of first appearance is unchanged (#43)
+* `search_by_prefix()` ranks results by relevance in both case modes: primary labels before aliases, then exact matches, shorter labels, shallower classes, and well-referenced locations. California now precedes Caldas for `Cal`, and Tax Law comes first for `Tax`. The same classes match (#33)
+* Without `kaos-nlp-core`, `search_by_definition()` orders equal scores by similarity to the whole definition instead of by position in the graph. On the 28 labelled queries, the right class reaches the first five results in 89%, up from 0%. Scores are unchanged (#74)
+* Without `kaos-nlp-core`, among equally similar definitions, one that defines the query itself comes first, then those that use the whole query earliest, then the shortest: "Book" returns "Book" first (#100)
+* Without `kaos-nlp-core`, `search_by_label()` and `search_by_definition()` omit classes that score zero. An empty or unmatched query returns `[]` or a short page instead of arbitrary classes (#76)
+* With `kaos-nlp-core`, equal scores keep graph order. The same search used to return a different page from one call to the next, and so did `search_expanded()` (#90)
+* `query()` and `query_properties()` return `[]` for a zero or negative limit instead of one match (#44)
+* `search_by_label()`, `search_by_definition()`, and the LLM searches return `[]` for a zero or negative limit on every backend, and the LLM searches make no provider call. A negative limit used to raise `RuntimeError` with RapidFuzz and return matches with `kaos-nlp-core` (#57)
+* `search_expanded()` returns no hits for a zero or negative limit and makes no provider call; it used to make one and return one hit (#78)
+* Triple queries return new lists, so a caller that changes a result no longer changes later results (#41)
+* Triples include every class's preferred label as `skos:prefLabel`: 6,510 on the published ontology instead of 46 (#51)
+* A document that is XML but not RDF/XML, such as a sign-in page served with status 200, raises `NotAnOntologyError` (a `ValueError`, in `folio.graph`) instead of loading as an empty graph. A cached page is downloaded again, and `refresh()` keeps the live graph (#92)
+* `refresh()` replaces the cached ontology on disk once the download has parsed, so later processes load the refreshed version. Graphs created with `use_cache=False` leave the disk alone (#71)
+* `load_config()` honours `use_cache`. A file with `"use_cache": false` used to load as `true` (#62)
+* A class marked `owl:deprecated` with the value `false` or `0` is no longer deprecated (#45)
+* `search_by_llm()` and `parallel_search_by_llm()` drop classes that the model names from outside the search set. The set may be any iterable, including a generator (#85)
+
+### New
+
+* `FOLIO.datatype_properties`, `annotation_properties`, `named_individuals`, and `rdf_descriptions` return read-only `OWLNode` snapshots of declarations outside the class and object-property interfaces (#36)
+* `query(branch=...)` accepts a `FOLIOTypes` member as well as its value or name (#79)
+
+### Fixed: loading, caching, and refreshing
+
+* Downloads survive transient failures. Timeouts and dropped connections are retried (#37)
+* Downloads also retry HTTP 502, 503, and 504, up to three times, after 1, 2, and 4 seconds; other status errors are never retried. Each attempt allows 10 seconds to connect and 30 seconds for each wait for data (#68)
+* An ontology that starts with an XML encoding declaration parses (#59)
+* Cache files are replaced in one step, so a crash or another process never leaves or reads half a file (#39)
+* A damaged cache file no longer breaks every later `FOLIO()` call. It is downloaded again, parsed, and only then replaced. `load_cache()` returns `None` for a file that is not UTF-8 (#69)
+* `FOLIO()` loads when the cache folder cannot be created, read, or written, as in a container with a read-only home folder. Direct `load_cache()` and `save_cache()` calls still raise (#70)
+* A `refresh()` that fails leaves the live graph intact instead of empty (#42)
+* `refresh()` rebuilds the object properties. It used to add a second copy of each (#38)
+* Other threads can read a graph while `refresh()` runs. Each lookup, traversal, search, or query reads either the old ontology or the new one, even if an LLM answers in between; it could raise `IndexError`, miss matches, or mix both (#106)
+* `parse_owl()` on a loaded graph adds the new ontology without repeating existing links, and kaos searches include the new classes (#94)
+* `dc:source` links and textual `rdfs:isDefinedBy` values are no longer dropped. On the published ontology, `OWLClass.source` is newly filled on 232 classes and `is_defined_by` on 250 (#72)
+* Object properties without a preferred label keep their links between classes (#48)
+* `FOLIO.list_branches()` returns every page of branches (#49)
+* `FOLIO.list_branches()` uses `GITHUB_TOKEN` or `GH_TOKEN` when one is set, which avoids the anonymous rate limit (#35)
+* An optional search package that is missing or fails to import no longer disables the others or raises `NameError` (#64)
+
+### Fixed: lookups, searches, and queries
+
+* `for owl_class in folio` visits each class once and stops. It used to yield `None` forever after the last class (#91)
+* `get_by_label()`, `get_by_alt_label()`, and `get_properties_by_label()` return each match once; 8,924 of 70,391 labels returned duplicates. `include_hidden_labels=False` leaves hidden labels out (#55)
+* Composed and decomposed accents ("é" as one character or two) match each other in `search_by_prefix()` and in RapidFuzz searches. Results keep the ontology's own spelling (#84)
+* The same accents match in `get_by_label()`, `get_by_alt_label()`, `get_properties_by_label()`, `query()`, and `query_properties()`. Regular expressions still match the text as stored (#99)
+* The limit of `search_by_label()` counts distinct classes, so one class with several matching labels no longer crowds out others (#40)
+* `search_by_prefix()` returns a new list each time, so a caller that changes a result no longer changes later results. Concurrent searches no longer collide when the cache is full (#54)
+* `find_connections()` keeps apart properties that share a label, and returns each matching property once per link. It used to return only the first, so some results grow (#53)
+* With `kaos-nlp-core`, combining marks stay inside their word, so Hindi and Hebrew labels that differ only by vowel marks no longer count as exact matches for each other (#77)
+* With `kaos-nlp-core`, `search_by_label(None)` and `search_by_definition(None)` return `[]`, as they do with RapidFuzz, instead of raising `AttributeError` (#95)
+* `parallel_search_by_llm()` returns a class found in several search sets once, with its best score (#58)
+* `search_by_llm()` skips malformed items in a model's reply instead of failing. Numeric strings count as numbers, and any other unusable relevance scores 0 (#66)
+* After the expansion cache is cleared, calls that started earlier no longer affect new ones (#47)
+
+### Fixed: RDF/XML export
+
+* Comments and notes are written (#50)
+* Deprecation is written as a typed boolean (#52)
+* History notes, editorial notes, schemes, identifiers, descriptions, sources, and countries are written, and each label is written once. All 18,323 classes now survive a round trip (#56)
+
+### Speed and memory
+
+* Triple queries and `find_connections()` use indexes built on first use: 496 subject queries take 21 ms instead of 2.0 s. The indexes take 16.8 MB (#61)
+* RapidFuzz `search_by_definition()` compares only definitions that can still reach the page. With the default limit of ten, the median uncached search takes 17 ms instead of 98 ms; with a limit of one, it takes about 7 ms, as before. The first search builds an index of about 10 MB; up to four stay in memory (#98)
+* RapidFuzz searches prepare the searched text once per graph. A repeated `search_by_label()` takes 1.8 ms instead of 2.6 ms (#87)
+* Cached fuzzy searches share one copy of the text, which cuts their memory from 81.3 MB to 1.5 MB (#63)
+* A load from the cache no longer rewrites the cache file (#60)
+* The prefix ranking table takes 75 ms of each load instead of the 280 ms that #33 added. Loading from the cache still takes about 0.1 to 0.3 s longer than in 0.4.2, which did less work (#103)
+* `normalize_iri()` no longer keeps every distinct argument for the life of the process (#46)
+* `get_ns_tag()` no longer does either (#96)
+
+### Documentation and development
+
+* README: a guide to `search_expanded()`, with a runnable offline example (#34)
+* README: corrected `[search]` requirements and default LLM model; `FOLIO()` docstring: `llm_kwargs` takes precedence over `effort` and `tier` (#67)
+* README and docstrings: `branch` accepts a `FOLIOTypes` member; corrected what `parse_owl()`, `parse_owl_class()`, and `get_folio_branches()` return (#107)
+* `examples/llm_search.py` runs with one OpenAI API key and skips the Anthropic search when that key is absent (#81)
+* CI runs the cache-pressure tests on Linux (#32)
+* The test that times the event loop starts from a collected heap (#105)
+* `uv.lock` refreshed within the declared ranges, including `lxml` 6.2.1, `pydantic` 2.14.4, and `httpx` 0.29.0. The ranges that installers use are unchanged (#82)
+* Changelog and review handoffs (#83, #86, #97, #101)
+
+Version 0.4.2 (2026-11-09)
+---------------------------
+* Added: `FOLIO.search_expanded(query, limit=10, include_definitions=True, max_expansions=8, timeout=10.0)` (async) and `folio/expansion.py` — LLM query expansion for natural-language queries. One `self.llm.json_async` call (with `self.llm_kwargs`) returns 5-10 synonyms / legal terms of art; they are validated (dedupe, strip, length caps, original dropped), cached in a bounded LRU keyed on the normalised query, and identical concurrent requests share one call. The original query and each expansion are searched with the public `search_by_label` / `search_by_definition` in worker threads and merged by IRI with score-weighted reciprocal rank fusion (k=60, original query 2x, later expansions decayed, definitions 0.5x); label hits for the original query scoring >= 92 stay first. Returns `ExpandedSearchResult` (hits with `score` and `matched_via`, `expansions`, `expansion_source` "llm"/"cache"/"none", token `usage`). LLM missing, erroring, timing out or returning garbage degrades to plain search and never raises; three consecutive failures skip the LLM for 30 s (#29)
+* Added: `benchmarks/expansion_eval/` — 34 lawyer-style queries with expected IRIs, recorded LLM and kaos-lexicon expansions, and `run_eval.py` (offline replay, `--live` for latency/tokens) (#29)
+* Added: optional `[kaos]` extra (`kaos-nlp-core`, Python >= 3.13 via environment marker). When installed, `search_by_label` uses a character-trigram BM25 index over labels (plus alt/preferred labels when `include_alt_labels=True`) with exact normalized matches ranked first, and `search_by_definition` uses a word BM25 index over definitions. Indices are built lazily once per `FOLIO` instance under a lock and dropped by `refresh()`; queries release the GIL. Without the extra, behaviour is unchanged. `FOLIO_SEARCH_BACKEND=rapidfuzz` forces the RapidFuzz path (#28)
+* Fixed (kaos path): `search_by_definition` no longer returns arbitrary ties — `partial_token_set_ratio` scored 100 for any shared token such as "of"; on the labelled eval set definition hit@5 goes from 0.00 to 0.89 (#28)
+* Changed (kaos path): scores remain 0-100, higher is better, best first, but are BM25-derived (relative to the best hit, scaled by its trigram Dice / query-word coverage; exact label match = 100) rather than RapidFuzz ratios. Empty or punctuation-only queries return `[]` (#28)
+* Added: `benchmarks/search_eval/` — 56 label + 28 definition queries with expected FOLIO IRIs and `run_eval.py` (hit@1, hit@5, MRR, latency, event-loop stall) (#28)
+* Fixed (kaos path): among classes that share an exact alternative label, `search_by_label()` puts those whose primary label matches the query first. On the 56 labelled queries, the right class comes first in 100%, up from 98% (#30)
 
 Version 0.4.1 (2026-09-30)
 ---------------------------
