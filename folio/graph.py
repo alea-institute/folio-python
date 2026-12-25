@@ -2119,6 +2119,9 @@ class FOLIO(_OntologyState):
         if limit <= 0:
             return []
 
+        # the prompt and the result filter both read the set, so keep one-shot iterables
+        search_set = list(search_set)
+
         # set up instructions based on args
         instructions = [
             "Think carefully about the intent and context of the QUERY.",

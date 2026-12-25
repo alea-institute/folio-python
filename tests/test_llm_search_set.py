@@ -50,6 +50,17 @@ def test_classes_outside_the_search_set_are_dropped(graph, include_reason):
     assert [result[1] for result in results] == [9, 8]
 
 
+@pytest.mark.parametrize(
+    "make_set", [iter, tuple, lambda classes: (c for c in classes)]
+)
+def test_search_set_may_be_any_iterable(graph, make_set):
+    offered = make_set([graph[BASE + "road"], graph[BASE + "street"]])
+
+    results = asyncio.run(graph.search_by_llm("road", offered))
+
+    assert [result[0].label for result in results] == ["road", "street"]
+
+
 def test_parallel_search_keeps_to_the_union_of_its_sets(graph):
     sets = [[graph[BASE + "road"]], [graph[BASE + "street"]]]
 
