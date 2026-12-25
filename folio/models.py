@@ -450,16 +450,16 @@ class OWLClass(BaseModel):
 
     def to_jsonld(self) -> dict:
         """
-        Convert the OWL class to a JSON-LD string.
+        Convert the OWL class to a JSON-LD dictionary.
 
         Returns:
-            str: The JSON-LD string representing the OWL class.
+            dict: The JSON-LD document representing the OWL class.
         """
         # initialize the JSON-LD dictionary
         # set up NSMAP -> @context
         jsonld_data: dict[str, Any] = {
             "@context": {
-                None: "https://folio.openlegalstandard.org/",
+                "@vocab": "https://folio.openlegalstandard.org/",
                 "dc": "http://purl.org/dc/elements/1.1/",
                 "v1": "http://www.loc.gov/mads/rdf/v1#",
                 "owl": "http://www.w3.org/2002/07/owl#",
@@ -469,6 +469,8 @@ class OWLClass(BaseModel):
                 "rdfs": "http://www.w3.org/2000/01/rdf-schema#",
                 "skos": "http://www.w3.org/2004/02/skos/core#",
                 "xml": "http://www.w3.org/XML/1998/namespace",
+                # read the plain string below as a reference, not a literal
+                "rdfs:isDefinedBy": {"@type": "@id"},
             },
             "@id": self.iri,
             "@type": "owl:Class",
