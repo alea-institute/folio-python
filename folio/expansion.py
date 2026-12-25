@@ -676,14 +676,16 @@ async def search_expanded(
     per_term = max(int(per_term_limit), limit)
     if not query or limit <= 0:
         return ExpandedSearchResult(query, [], [], "none")
+    # The ontology may be refreshed while the LLM thinks; fuse hits from one only.
+    graph = folio._view()
 
     def searches_for(term: str) -> List[Awaitable[List[Tuple[str, Optional[float]]]]]:
         jobs = [
-            _run_search(lambda: folio.search_by_label(term, limit=per_term)),
+            _run_search(lambda: graph.search_by_label(term, limit=per_term)),
         ]
         if include_definitions:
             jobs.append(
-                _run_search(lambda: folio.search_by_definition(term, limit=per_term))
+                _run_search(lambda: graph.search_by_definition(term, limit=per_term))
             )
         return jobs
 
@@ -742,7 +744,7 @@ async def search_expanded(
 
     hits: List[ExpandedSearchHit] = []
     for iri, score, terms in fused:
-        owl_class = folio[iri]
+        owl_class = graph[iri]
         if owl_class is None:
             continue
         hits.append(ExpandedSearchHit(owl_class, score, terms))

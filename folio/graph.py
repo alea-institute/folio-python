@@ -340,10 +340,23 @@ _Method = TypeVar("_Method", bound=Callable[..., Any])
 
 
 def _reads_one_ontology(method: _Method) -> _Method:
-    """Run a method against one ontology, even if refresh() replaces it meanwhile."""
+    """Run a method against one ontology, even if refresh() replaces it meanwhile.
+
+    refresh() replaces every field at once, so a method read one ontology if the
+    class list is the same before and after. If not, run it again on a view. The
+    method must not change the graph or use up an iterator that a caller passed.
+    """
 
     @wraps(method)
     def wrapper(self: "FOLIO", *args: Any, **kwargs: Any) -> Any:
+        classes = self.classes
+        try:
+            result = method(self, *args, **kwargs)
+            if classes is self.classes:
+                return result
+        except Exception:
+            if classes is self.classes:
+                raise
         return method(self._view(), *args, **kwargs)
 
     return cast(_Method, wrapper)
@@ -413,7 +426,7 @@ class FOLIO(_OntologyState):
     This class provides a Python library for working with FOLIO (Federated Open Legal Information Ontology) data.
     """
 
-    # True on the short-lived copies that _view() hands to reading methods
+    # True on the short-lived copies from _view()
     _is_view = False
 
     # pylint: disable=too-many-positional-arguments
@@ -1705,7 +1718,7 @@ class FOLIO(_OntologyState):
         return iri
 
     def _view(self) -> "FOLIO":
-        """Return a shallow copy that keeps the present ontology.
+        """Return a shallow copy that keeps the present ontology, for several reads.
 
         The copy shares every index and cache with this graph. Copying the fields
         is one dictionary update, as is the replacement in refresh(), so a view
@@ -2347,7 +2360,6 @@ class FOLIO(_OntologyState):
             for class_index, score in index.search(definition, limit)
         ]
 
-    @_reads_one_ontology
     def format_classes_for_llm(
         self,
         owl_classes: List[OWLClass],
@@ -2361,9 +2373,10 @@ class FOLIO(_OntologyState):
         Returns:
             str: The formatted LLM input.
         """
+        graph = self._view()
         formatted_classes = []
         for owl_class in owl_classes:
-            parents = [self[parent_iri] for parent_iri in owl_class.sub_class_of]
+            parents = [graph[parent_iri] for parent_iri in owl_class.sub_class_of]
             fields = {
                 "iri": owl_class.iri,
                 "label": owl_class.label,
@@ -2411,6 +2424,9 @@ class FOLIO(_OntologyState):
         if limit <= 0:
             return []
 
+        # The ontology may be refreshed while the model answers; keep to this one.
+        graph = self._view()
+
         # the prompt and the result filter both read the set, so keep one-shot iterables
         search_set = list(search_set)
 
@@ -2437,7 +2453,7 @@ class FOLIO(_OntologyState):
         # format the prompt
         prompt = format_prompt(
             {
-                "items": self.format_classes_for_llm(search_set),
+                "items": graph.format_classes_for_llm(search_set),
                 "instructions": format_instructions(
                     [
                         instruction
@@ -2481,7 +2497,7 @@ class FOLIO(_OntologyState):
                     isinstance(iri, str)
                     and iri not in seen_iris
                     and iri in offered_iris
-                    and (owl_class := self[iri]) is not None
+                    and (owl_class := graph[iri]) is not None
                 ):
                     seen_iris.add(iri)
                     relevance = _parse_relevance(result.get("relevance", 0))
@@ -2536,16 +2552,19 @@ class FOLIO(_OntologyState):
         if limit <= 0:
             return []
 
+        # every search set must come from the same ontology
+        graph = self._view()
+
         # get the search sets
         if search_sets is None:
-            search_sets = list(self.get_folio_branches(max_depth=max_depth).values())
+            search_sets = list(graph.get_folio_branches(max_depth=max_depth).values())
 
         # get the responses
         try:
             # gather across the search sets
             search_set_results = await asyncio.gather(
                 *[
-                    self.search_by_llm(
+                    graph.search_by_llm(
                         query,
                         search_set,
                         limit=limit,
@@ -2705,6 +2724,7 @@ class FOLIO(_OntologyState):
             FOLIO_TYPE_IRIS[FOLIOTypes.COMMUNICATION_MODALITY], max_depth=max_depth
         )
 
+    @_reads_one_ontology
     def get_folio_branches(
         self, max_depth: int = DEFAULT_MAX_DEPTH
     ) -> Dict[FOLIOTypes, List[OWLClass]]:
