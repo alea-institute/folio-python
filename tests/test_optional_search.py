@@ -1,5 +1,10 @@
 """Optional fuzzy search must handle sparse inputs and absent extras."""
 
+import os
+import subprocess
+import sys
+from pathlib import Path
+
 import pytest
 
 import folio.graph
@@ -53,3 +58,62 @@ def test_python_prefix_and_structured_text_without_search(local_graph, monkeypat
     assert [c.iri for c in graph.search_by_prefix("Agr", case_sensitive=True)] == [IRI]
     assert [c.iri for c in graph.query(label="Contract", match_mode="exact")] == [IRI]
     assert [c.iri for c in graph.query(label="tract", match_mode="substring")] == [IRI]
+
+
+BROKEN_IMPORT_PROBE = """
+import folio.graph
+from folio import FOLIO
+
+expected = {expected!r}
+for name in ("rapidfuzz", "marisa_trie", "alea_llm_client"):
+    assert (getattr(folio.graph, name) is not None) == (name in expected), name
+FOLIO.load_owl = staticmethod(
+    lambda **kwargs: '<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"/>'
+)
+graph = FOLIO(use_cache=False)
+assert graph.search_by_prefix("contract") == []
+"""
+
+
+@pytest.mark.parametrize("broken", ["rapidfuzz", "marisa_trie", "alea_llm_client"])
+def test_broken_optional_package_disables_only_itself(tmp_path, broken):
+    """An installed package that fails to import must not take others with it."""
+    names = {"rapidfuzz", "marisa_trie", "alea_llm_client"}
+    for name in names:
+        package = tmp_path / name
+        package.mkdir()
+        # Stubs keep this independent of the installed provider and its credentials.
+        source = (
+            f"raise ImportError('broken {name}')\n"
+            if name == broken
+            else "Trie = lambda labels: type('T', (), {'keys': lambda s, p='': []})()\n"
+            "class BaseAIModel: pass\n"
+            "OpenAIModel = lambda **kwargs: BaseAIModel()\n"
+            "get_llm_kwargs = lambda *args, **kwargs: {}\n"
+        )
+        (package / "__init__.py").write_text(source, encoding="utf-8")
+    if broken != "alea_llm_client":
+        prompts = tmp_path / "alea_llm_client" / "llms" / "prompts"
+        prompts.mkdir(parents=True)
+        for package in (prompts.parent, prompts):
+            (package / "__init__.py").touch()
+        (prompts / "sections.py").write_text(
+            "format_prompt = format_instructions = str\n", encoding="utf-8"
+        )
+
+    root = Path(folio.graph.__file__).parents[1]
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            BROKEN_IMPORT_PROBE.format(expected=sorted(names - {broken})),
+        ],
+        env={**os.environ, "PYTHONPATH": os.pathsep.join([str(tmp_path), str(root)])},
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=30,
+    )
+
+    assert result.returncode == 0, result.stdout + result.stderr
