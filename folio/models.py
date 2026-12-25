@@ -200,6 +200,27 @@ class OWLClass(BaseModel):
     def __str__(self) -> str:
         return f"OWLClass(label={self.label}, iri={self.iri})"
 
+    def _declared_alt_labels(self) -> List[tuple[str, Optional[str]]]:
+        """List each skos:altLabel once, with its language if it is a translation."""
+        # alternative_labels also holds the text of the hidden label and of every
+        # translation, so export each of those once, in its own role.
+        untagged_labels = list(self.alternative_labels)
+        if self.hidden_label in untagged_labels:
+            untagged_labels.reverse()
+            untagged_labels.remove(self.hidden_label)
+            untagged_labels.reverse()
+        languages: Dict[str, List[str]] = {}
+        for lang, translation in sorted(self.translations.items()):
+            languages.setdefault(translation, []).append(lang)
+        alt_labels: List[tuple[str, Optional[str]]] = []
+        for alt_label in untagged_labels:
+            alt_labels.extend(
+                (alt_label, lang) for lang in languages.pop(alt_label, [None])
+            )
+        for translation, langs in languages.items():
+            alt_labels.extend((translation, lang) for lang in langs)
+        return alt_labels
+
     # pylint: disable=not-an-iterable
     def to_owl_element(self) -> lxml.etree._Element:
         """
@@ -244,26 +265,8 @@ class OWLClass(BaseModel):
             label_element.text = self.label
             owl_class.append(label_element)
 
-        # alternative_labels also holds the text of the hidden label and of every
-        # translation, so export each of those once, in its own role.
-        untagged_labels = list(self.alternative_labels)
-        if self.hidden_label in untagged_labels:
-            untagged_labels.reverse()
-            untagged_labels.remove(self.hidden_label)
-            untagged_labels.reverse()
-        languages: Dict[str, List[str]] = {}
-        for lang, translation in sorted(self.translations.items()):
-            languages.setdefault(translation, []).append(lang)
-        alt_labels: List[tuple[str, Optional[str]]] = []
-        for alt_label in untagged_labels:
-            alt_labels.extend(
-                (alt_label, lang) for lang in languages.pop(alt_label, [None])
-            )
-        for translation, langs in languages.items():
-            alt_labels.extend((translation, lang) for lang in langs)
-
         # add the alt label elements, with xml:lang on translations
-        for alt_label, alt_lang in alt_labels:
+        for alt_label, alt_lang in self._declared_alt_labels():
             alt_label_element = lxml.etree.Element(
                 f"{{{NSMAP['skos']}}}altLabel", nsmap=NSMAP
             )
@@ -557,11 +560,13 @@ class OWLClass(BaseModel):
         if self.preferred_label:
             jsonld_data["skos:prefLabel"] = self.preferred_label
 
-        if self.alternative_labels or self.translations:
-            alt_labels: List[str | Dict[str, str]] = list(self.alternative_labels)
-            for lang, translation in sorted(self.translations.items()):
-                alt_labels.append({"@value": translation, "@language": lang})
-            jsonld_data["skos:altLabel"] = alt_labels
+        # add the altLabels, with @language on translations
+        alt_labels = self._declared_alt_labels()
+        if alt_labels:
+            jsonld_data["skos:altLabel"] = [
+                alt_label if lang is None else {"@value": alt_label, "@language": lang}
+                for alt_label, lang in alt_labels
+            ]
 
         # add the subClassOf
         if self.sub_class_of:
