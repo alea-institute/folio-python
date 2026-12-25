@@ -1,9 +1,12 @@
 """Equal definition scores are ordered by similarity, not by graph position."""
 
+import random
+
 import pytest
 
 import folio.graph
 from folio import FOLIO, kaos_search
+from folio.fuzzy_search import FuzzyCorpus
 
 BASE = "https://folio.openlegalstandard.org/"
 
@@ -60,3 +63,44 @@ def test_label_search_scores_and_order_are_unchanged():
         ),
         key=lambda hit: (-hit[1], len(hit[0])),
     )
+
+
+@pytest.mark.parametrize("limit", [1, 2, 10])
+def test_shared_word_search_compares_few_whole_texts(graph, monkeypatch, limit):
+    rapidfuzz = folio.graph.rapidfuzz
+    compared = []
+
+    def scan(query, choices, **kwargs):
+        compared.extend(choices)
+        return []
+
+    def compare(query, text, **kwargs):
+        compared.append(text)
+        return token_set_ratio(query, text, **kwargs)
+
+    token_set_ratio = rapidfuzz.fuzz.token_set_ratio
+    monkeypatch.setattr(rapidfuzz.process, "extract", scan)
+    monkeypatch.setattr(rapidfuzz.fuzz, "token_set_ratio", compare)
+
+    # The words of "divorce" make every filler too different to reach the page.
+    query = "The legal dissolution of a marriage by a county court"
+    assert len(graph.search_by_definition(query, limit=limit)) == limit
+    assert len(compared) < len(DEFINITIONS)
+
+
+def test_word_index_returns_what_a_full_scan_returns():
+    search = FOLIO._basic_search.__wrapped__
+    source = random.Random(20261225)
+    words = (
+        "a of the law court tax trust trustee contract Québec U.S. e.g. 401(k)".split()
+    )
+
+    def text(longest):
+        return " ".join(source.choices(words, k=source.randint(0, longest)))
+
+    for _ in range(300):
+        texts = tuple(text(12) for _ in range(source.randint(1, 40)))
+        query, limit = text(5), source.randint(1, 12)
+        assert search(query, FuzzyCorpus(texts), limit, "token") == search(
+            query, texts, limit, "token"
+        ), (query, limit, texts)
