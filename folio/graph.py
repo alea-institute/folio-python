@@ -2464,7 +2464,8 @@ class FOLIO(_OntologyState):
 
         Args:
             query (str): The natural-language query.
-            limit (int): The maximum number of results to return.
+            limit (int): The maximum number of results to return. Zero or a
+                negative value returns no hits without calling the LLM.
             include_definitions (bool): Whether to also search definitions.
             max_expansions (int): Maximum LLM expansions (0-10; 0 disables the LLM).
             timeout (float): Hard timeout in seconds for the LLM call.
