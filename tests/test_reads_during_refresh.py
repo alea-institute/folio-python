@@ -254,6 +254,7 @@ def test_a_lookup_copies_the_graph_only_when_a_refresh_overlaps(
     monkeypatch, make_graph
 ):
     graph = make_graph()
+    graph.search_by_prefix("Lease")  # a new search takes a view; a cached one does not
     views = []
     view = FOLIO._view
     monkeypatch.setattr(FOLIO, "_view", lambda self: views.append(1) or view(self))

@@ -1932,7 +1932,6 @@ class FOLIO(_OntologyState):
             except OSError as e:
                 LOGGER.warning("Could not cache the refreshed ontology: %s", e)
 
-    @_reads_one_ontology
     def search_by_prefix(
         self, prefix: str, case_sensitive: bool = False
     ) -> List[OWLClass]:
@@ -1960,9 +1959,18 @@ class FOLIO(_OntologyState):
                 the prefix, sorted by descending relevance with no duplicates.
                 Callers can modify the list independently.
         """
+        # A cached result is one read; only a new search needs a view.
+        cached = (
+            self._prefix_cache.get(prefix)
+            if case_sensitive
+            else self._ci_prefix_cache.get(prefix.casefold())
+        )
+        if cached is not None:
+            return list(cached)
+        graph = self._view()
         if case_sensitive:
-            return list(self._search_by_prefix_sensitive(prefix))
-        return list(self._search_by_prefix_insensitive(prefix))
+            return list(graph._search_by_prefix_sensitive(prefix))
+        return list(graph._search_by_prefix_insensitive(prefix))
 
     def _rank_prefix_matches(
         self, keys: Iterable[str], prefix: str, case_sensitive: bool
