@@ -1,9 +1,13 @@
 """Equal definition scores are ordered by similarity, not by graph position."""
 
+import gc
+import random
+
 import pytest
 
 import folio.graph
 from folio import FOLIO, kaos_search
+from folio.fuzzy_search import FuzzyCorpus, _WordIndex
 
 BASE = "https://folio.openlegalstandard.org/"
 
@@ -60,3 +64,69 @@ def test_label_search_scores_and_order_are_unchanged():
         ),
         key=lambda hit: (-hit[1], len(hit[0])),
     )
+
+
+@pytest.mark.parametrize("limit", [1, 2, 10])
+def test_shared_word_search_compares_few_whole_texts(graph, monkeypatch, limit):
+    rapidfuzz = folio.graph.rapidfuzz
+    compared = []
+
+    def scan(query, choices, **kwargs):
+        compared.extend(choices)
+        return []
+
+    def compare(query, text, **kwargs):
+        compared.append(text)
+        return token_set_ratio(query, text, **kwargs)
+
+    token_set_ratio = rapidfuzz.fuzz.token_set_ratio
+    monkeypatch.setattr(rapidfuzz.process, "extract", scan)
+    monkeypatch.setattr(rapidfuzz.fuzz, "token_set_ratio", compare)
+
+    # The words of "divorce" make every filler too different to reach the page.
+    query = "The legal dissolution of a marriage by a county court"
+    assert len(graph.search_by_definition(query, limit=limit)) == limit
+    assert len(compared) < len(DEFINITIONS)
+
+
+def test_word_index_returns_what_a_full_scan_returns():
+    search = FOLIO._basic_search.__wrapped__
+    source = random.Random(20261225)
+    # "Kan" and "tax" are fragments of longer words, which also score 100.
+    words = "a of the law court tax taxes Kan Kansas trustee Québec U.S. 401(k)".split()
+
+    def text(longest):
+        return " ".join(source.choices(words, k=source.randint(0, longest)))
+
+    for _ in range(300):
+        texts = tuple(text(12) for _ in range(source.randint(1, 40)))
+        query, limit = text(5), source.randint(1, 12)
+        assert search(query, FuzzyCorpus(texts), limit, "token") == search(
+            query, texts, limit, "token"
+        ), (query, limit, texts)
+
+
+@pytest.mark.parametrize(
+    "query, fragment",
+    [("d Kansas", "Kan."), ("a contract", "California contractor")],
+)
+def test_fragments_of_the_query_compete_with_shared_words(query, fragment):
+    shared = "A division of the government that keeps every public land record"
+    texts = (f"{shared} in district d", fragment, f"{shared} and each lease")
+
+    found = FOLIO._basic_search.__wrapped__(query, FuzzyCorpus(texts), 1, "token")
+
+    assert found == [(fragment, 100.0, 1)]
+
+
+def test_edited_definitions_do_not_leave_indexes_behind(graph):
+    def indexes():
+        gc.collect()
+        return sum(isinstance(item, _WordIndex) for item in gc.get_objects())
+
+    before = indexes()
+    for number in range(20):
+        graph.classes[0].definition = f"The legal end of marriage number {number}."
+        assert graph.search_by_definition(f"number {number}", limit=1)
+
+    assert indexes() - before <= 4

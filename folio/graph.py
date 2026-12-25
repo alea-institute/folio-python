@@ -1963,6 +1963,12 @@ class FOLIO(_OntologyState):
 
         # Any shared word, even "of", scores 100 here, so thousands of texts can tie.
         # Compare whole texts to order the ties before cutting them to the limit.
+        if isinstance(search_list, FuzzyCorpus) and limit > 0:
+            closest = search_list.closest_with_shared_word(query, limit)
+            if closest is not None:
+                return closest
+
+        # Too few texts share a word, so weaker matches fill the page.
         hits = rapidfuzz.process.extract(
             query,
             search_list,
