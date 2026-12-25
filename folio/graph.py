@@ -15,11 +15,13 @@ from __future__ import annotations
 
 # imports
 import asyncio
+import codecs
 import hashlib
 import importlib.util
 import json
 import math
 import os
+import re
 import threading
 import time
 import traceback
@@ -171,6 +173,31 @@ DOWNLOAD_RETRY_DELAYS: Tuple[float, ...] = (1.0, 2.0, 4.0)
 
 # Gateway errors that usually clear on their own. Never add a 4xx status here.
 DOWNLOAD_RETRY_STATUSES = frozenset({502, 503, 504})
+
+# The encoding in an XML declaration
+_XML_ENCODING = re.compile(
+    rb"""<\?xml\s[^>]*?\sencoding\s*=\s*["']([A-Za-z][\w.-]*)["']""", re.ASCII
+)
+
+
+def _declared_encoding(content: bytes) -> str:
+    """Name the encoding of an XML download whose response headers name none.
+
+    XML names its encoding in a byte order mark or in its declaration, which is
+    ASCII in every other encoding that the declaration can name here.
+    """
+    if content.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
+        return "utf-16"
+    declared = _XML_ENCODING.match(content)
+    if declared is not None and not content.startswith(codecs.BOM_UTF8):
+        name = declared.group(1).decode("ascii")
+        try:
+            # A UTF-16 file starts with a byte order mark, so this one is not.
+            if not codecs.lookup(name).name.startswith("utf-16"):
+                return name
+        except LookupError:
+            LOGGER.warning("Unknown encoding in the ontology: %s", name)
+    return "utf-8"
 
 
 def _get_ontology(client: httpx.Client, url: str) -> httpx.Response:
@@ -736,7 +763,9 @@ class FOLIO(_OntologyState):
         # Load the ontology from the GitHub URL
         try:
             # setup client in context handler and make the request
-            with httpx.Client(timeout=DOWNLOAD_TIMEOUT) as client:
+            with httpx.Client(
+                timeout=DOWNLOAD_TIMEOUT, default_encoding=_declared_encoding
+            ) as client:
                 LOGGER.info(
                     "Loading ontology from %s/%s/%s", repo_owner, repo_name, repo_branch
                 )
@@ -770,7 +799,9 @@ class FOLIO(_OntologyState):
         try:
             # setup client in context handler and make the request
             with httpx.Client(
-                timeout=DOWNLOAD_TIMEOUT, follow_redirects=True
+                timeout=DOWNLOAD_TIMEOUT,
+                follow_redirects=True,
+                default_encoding=_declared_encoding,
             ) as client:
                 LOGGER.info("Loading ontology from %s", http_url)
                 response = _get_ontology(client, http_url)
