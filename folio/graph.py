@@ -1403,7 +1403,10 @@ class FOLIO(_OntologyState):
         for node in self.tree.iterchildren():
             self.parse_node(node)
 
-        # build the class edges
+        # build the class edges; a graph that already holds an ontology keeps its
+        # links and gains only the missing ones
+        linked = {parent: set(names) for parent, names in self.class_edges.items()}
+        children: Dict[str, set[str]] = {}
         for owl_class in self.classes:
             for parent_class in owl_class.sub_class_of:
                 # skip owl thing
@@ -1413,21 +1416,29 @@ class FOLIO(_OntologyState):
                 # add forward edge
                 if parent_class not in self.class_edges:
                     self.class_edges[parent_class] = []
-                self.class_edges[parent_class].append(owl_class.iri)
+                names = linked.setdefault(parent_class, set())
+                if owl_class.iri not in names:
+                    names.add(owl_class.iri)
+                    self.class_edges[parent_class].append(owl_class.iri)
 
                 # add reverse edge to the parent class
-                if parent_class in self:
-                    self[parent_class].parent_class_of.append(owl_class.iri)  # type: ignore
-                else:
+                parent = self[parent_class]
+                if parent is None:
                     LOGGER.warning("Parent class not found: %s", parent_class)
+                    continue
+                names = children.setdefault(parent.iri, set(parent.parent_class_of))
+                if owl_class.iri not in names:
+                    names.add(owl_class.iri)
+                    parent.parent_class_of.append(owl_class.iri)
 
         # freeze triple tuples
         self._set_triple_snapshot(tuple(self.triples))
         self._build_prefix_rank_bonus()
 
-        # clear prefix caches (fixes staleness on refresh())
+        # clear prefix caches and search indexes, which describe the previous labels
         self._prefix_cache = {}
         self._ci_prefix_cache = {}
+        self._kaos_indices = kaos_search.KaosSearchIndices()
 
         # now create the Trie for the labels in label_to_index and alt_label_to_index
         if marisa_trie is not None:
