@@ -35,11 +35,11 @@ Keep the results of #74 and #84, and win back the time they cost. Then improve t
 
 The corpus indexes its words on first use. A shared word fixes the score at 100, so the index replaces the first scan. The lengths of the shared words give each definition an upper bound for its similarity, and the search compares definitions from the highest bound down until none can still enter the page. Queries that share a word with fewer definitions than the limit keep the full scan.
 
-### U3. Rank tied definitions by where the query phrase starts
+### U3. Rank tied definitions by how they use the query phrase
 
 **Files** `folio/fuzzy_search.py`, `tests/test_definition_ties.py`, `tests/test_folio.py`
 
-Definitions usually open with the term they define. Among equal similarities, the earliest occurrence of the whole query phrase wins, then the shortest text.
+Definitions usually open with the term they define. Among equal similarities, a definition of the query itself ("A book is ...") wins, then the earliest use of the whole query phrase, then the shortest text.
 
 ## Verification Contract
 
