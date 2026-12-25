@@ -4,9 +4,14 @@ from __future__ import annotations
 
 import heapq
 import unicodedata
-from collections.abc import Iterable
-from functools import cached_property
+from bisect import bisect_left, bisect_right
+from collections.abc import Iterable, Iterator
+from functools import lru_cache
 from typing import Dict, List, NamedTuple, Optional, Tuple
+
+# Cached searches keep their corpora alive, so the indexes live in a smaller cache of
+# their own. Otherwise each edited definition would leave another index in memory.
+MAX_WORD_INDEXES = 4
 
 
 def compose_accents(text: Optional[str]) -> Optional[str]:
@@ -26,6 +31,7 @@ class _WordIndex(NamedTuple):
     texts: List[str]
     lengths: List[int]
     postings: Dict[str, List[int]]
+    by_length: List[int]
 
 
 class FuzzyCorpus(Tuple[Optional[str], ...]):
@@ -39,31 +45,17 @@ class FuzzyCorpus(Tuple[Optional[str], ...]):
         corpus.source = source
         return corpus
 
-    @cached_property
-    def _words(self) -> _WordIndex:
-        """Index the words on first use; one index serves every query."""
-        from rapidfuzz.utils import default_process
-
-        index = _WordIndex([], [], {})
-        for position, text in enumerate(self):
-            processed = default_process(text or "")
-            words = set(processed.split())
-            index.texts.append(processed)
-            index.lengths.append(_joined_length(words))
-            for word in words:
-                index.postings.setdefault(word, []).append(position)
-        return index
-
     def closest_with_shared_word(
         self, query: str, limit: int
     ) -> Optional[List[Tuple[str, int | float, int]]]:
         """
-        Rank the texts that share a word with the query, most similar first.
+        Rank the texts that score 100, most similar first.
 
-        ``partial_token_set_ratio`` scores each of these texts 100, so they lead
-        every other text. They are ordered by ``token_set_ratio``, then length,
-        then position. The lengths of the shared words bound that similarity,
-        and only texts that can still reach the page are compared.
+        ``partial_token_set_ratio`` gives 100 to a text that shares a word with
+        the query, and to one that is a fragment of the query or holds the query
+        as a fragment. They are ordered by ``token_set_ratio``, then length, then
+        position. The lengths of the words bound that similarity, and only texts
+        that can still reach the page are compared.
 
         Args:
             query (str): The search query.
@@ -73,10 +65,11 @@ class FuzzyCorpus(Tuple[Optional[str], ...]):
             Optional[List[Tuple[str, int | float, int]]]: ``limit`` tuples of
                 text, score, and position, or None if fewer texts share a word.
         """
-        from rapidfuzz.fuzz import token_set_ratio
+        from rapidfuzz.fuzz import partial_token_set_ratio, token_set_ratio
         from rapidfuzz.utils import default_process
 
-        texts, lengths, postings = self._words
+        index = _word_index(self)
+        texts, lengths, postings = index.texts, index.lengths, index.postings
         query = default_process(query or "")
         words = set(query.split())
         shared: Dict[int, int] = {}
@@ -122,7 +115,48 @@ class FuzzyCorpus(Tuple[Optional[str], ...]):
                 else:
                     heapq.heappushpop(page, similarity)
 
+            for position in _similar_lengths(index, query_length, len(words), page[0]):
+                if position in shared:
+                    continue
+                if partial_token_set_ratio(query, texts[position]) == 100:
+                    hits.append((token_set_ratio(query, texts[position]), position))
+
         ranked = heapq.nsmallest(
             limit, hits, key=lambda hit: (-hit[0], len(self[hit[1]] or ""), hit[1])
         )
         return [(self[position] or "", 100.0, position) for _, position in ranked]
+
+
+@lru_cache(maxsize=MAX_WORD_INDEXES)
+def _word_index(corpus: FuzzyCorpus) -> _WordIndex:
+    """Index the words of a corpus; one index serves every query."""
+    from rapidfuzz.utils import default_process
+
+    index = _WordIndex([], [], {}, [])
+    for position, text in enumerate(corpus):
+        processed = default_process(text or "")
+        words = set(processed.split())
+        index.texts.append(processed)
+        index.lengths.append(_joined_length(words))
+        for word in words:
+            index.postings.setdefault(word, []).append(position)
+    index.by_length.extend(sorted(range(len(corpus)), key=index.lengths.__getitem__))
+    return index
+
+
+def _similar_lengths(
+    index: _WordIndex, query_length: int, query_words: int, similarity: float
+) -> Iterator[int]:
+    """Yield the texts long and short enough to match a fragment this closely.
+
+    Two texts of lengths a and b reach at most 200 * min(a, b) / (a + b). A longer
+    text can hold the whole query without sharing a word only if the query has at
+    most two words, because every word between the first and the last is complete.
+    """
+    ratio = (200 - similarity) / similarity
+    shortest = query_length / ratio
+    longest = query_length * ratio if query_words <= 2 else query_length
+    # The margins cover rounding and the trailing space that lengths count.
+    start = bisect_left(index.by_length, shortest, key=index.lengths.__getitem__)
+    stop = bisect_right(index.by_length, longest + 2, key=index.lengths.__getitem__)
+    yield from index.by_length[start:stop]

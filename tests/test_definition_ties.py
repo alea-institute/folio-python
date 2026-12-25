@@ -1,12 +1,13 @@
 """Equal definition scores are ordered by similarity, not by graph position."""
 
+import gc
 import random
 
 import pytest
 
 import folio.graph
 from folio import FOLIO, kaos_search
-from folio.fuzzy_search import FuzzyCorpus
+from folio.fuzzy_search import FuzzyCorpus, _WordIndex
 
 BASE = "https://folio.openlegalstandard.org/"
 
@@ -91,9 +92,8 @@ def test_shared_word_search_compares_few_whole_texts(graph, monkeypatch, limit):
 def test_word_index_returns_what_a_full_scan_returns():
     search = FOLIO._basic_search.__wrapped__
     source = random.Random(20261225)
-    words = (
-        "a of the law court tax trust trustee contract Québec U.S. e.g. 401(k)".split()
-    )
+    # "Kan" and "tax" are fragments of longer words, which also score 100.
+    words = "a of the law court tax taxes Kan Kansas trustee Québec U.S. 401(k)".split()
 
     def text(longest):
         return " ".join(source.choices(words, k=source.randint(0, longest)))
@@ -104,3 +104,29 @@ def test_word_index_returns_what_a_full_scan_returns():
         assert search(query, FuzzyCorpus(texts), limit, "token") == search(
             query, texts, limit, "token"
         ), (query, limit, texts)
+
+
+@pytest.mark.parametrize(
+    "query, fragment",
+    [("d Kansas", "Kan."), ("a contract", "California contractor")],
+)
+def test_fragments_of_the_query_compete_with_shared_words(query, fragment):
+    shared = "A division of the government that keeps every public land record"
+    texts = (f"{shared} in district d", fragment, f"{shared} and each lease")
+
+    found = FOLIO._basic_search.__wrapped__(query, FuzzyCorpus(texts), 1, "token")
+
+    assert found == [(fragment, 100.0, 1)]
+
+
+def test_edited_definitions_do_not_leave_indexes_behind(graph):
+    def indexes():
+        gc.collect()
+        return sum(isinstance(item, _WordIndex) for item in gc.get_objects())
+
+    before = indexes()
+    for number in range(20):
+        graph.classes[0].definition = f"The legal end of marriage number {number}."
+        assert graph.search_by_definition(f"number {number}", limit=1)
+
+    assert indexes() - before <= 4
