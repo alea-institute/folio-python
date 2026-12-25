@@ -1666,7 +1666,7 @@ class FOLIO(_OntologyState):
 
         while pending:
             current, depth = pending.pop()
-            index = self.iri_to_index.get(self.normalize_iri(current))
+            index = self.iri_to_index.get(self._known_iri(current))
             if index is None:
                 continue
 
@@ -1741,6 +1741,14 @@ class FOLIO(_OntologyState):
         view._is_view = True
         return view
 
+    def _known_iri(self, iri: str) -> str:
+        """Return the IRI as given if a class has it, or else its normalized form.
+
+        normalize_iri() reads an IRI without a slash as a short FOLIO name, so an
+        ontology that uses another form, such as urn:example:lease, needs the first.
+        """
+        return iri if iri in self.iri_to_index else self.normalize_iri(iri)
+
     def __contains__(self, item: str) -> bool:
         """
         Check if an OWL class is in the FOLIO ontology.
@@ -1751,7 +1759,7 @@ class FOLIO(_OntologyState):
         Returns:
             bool: True if the OWL class is in the ontology, False otherwise.
         """
-        return self.normalize_iri(item) in self.iri_to_index
+        return self._known_iri(item) in self.iri_to_index
 
     def __getitem__(self, item: str | int) -> Optional[OWLClass]:
         """
@@ -1769,12 +1777,11 @@ class FOLIO(_OntologyState):
             except IndexError:
                 return None
         elif isinstance(item, str):
-            iri = self.normalize_iri(item)
             # refresh() replaces both fields at once: an index belongs to the
             # list if the list is the same before and after reading the index.
             while True:
                 classes = self.classes
-                index = self.iri_to_index.get(iri, None)
+                index = self.iri_to_index.get(self._known_iri(item), None)
                 if classes is self.classes:
                     return None if index is None else classes[index]
         else:
@@ -1796,11 +1803,14 @@ class FOLIO(_OntologyState):
             except IndexError:
                 return None
         elif isinstance(item, str):
-            iri = self.normalize_iri(item)
-            # see __getitem__()
+            # see __getitem__() and _known_iri()
             while True:
                 properties = self.object_properties
-                index = self.iri_to_property_index.get(iri, None)
+                index = self.iri_to_property_index.get(item, None)
+                if index is None:
+                    index = self.iri_to_property_index.get(
+                        self.normalize_iri(item), None
+                    )
                 if properties is self.object_properties:
                     return None if index is None else properties[index]
         else:
@@ -3100,8 +3110,7 @@ class FOLIO(_OntologyState):
         # Pre-compute ancestor set if parent_iri filter specified
         ancestor_iris: Optional[set] = None
         if parent_iri is not None:
-            normalized = self.normalize_iri(parent_iri)
-            descendants = self.get_children(normalized, max_depth=DEFAULT_MAX_DEPTH)
+            descendants = self.get_children(parent_iri, max_depth=DEFAULT_MAX_DEPTH)
             ancestor_iris = {c.iri for c in descendants}
 
         def _text_match(text: Optional[str], pattern: str) -> bool:
@@ -3223,8 +3232,8 @@ class FOLIO(_OntologyState):
         import re as _re
 
         # Normalize IRIs
-        norm_domain = self.normalize_iri(domain_iri) if domain_iri else None
-        norm_range = self.normalize_iri(range_iri) if range_iri else None
+        norm_domain = self._known_iri(domain_iri) if domain_iri else None
+        norm_range = self._known_iri(range_iri) if range_iri else None
 
         def _text_match(text: Optional[str], pattern: str) -> bool:
             if text is None:
@@ -3297,7 +3306,7 @@ class FOLIO(_OntologyState):
         subject_iri = (
             subject_class.iri
             if isinstance(subject_class, OWLClass)
-            else self.normalize_iri(subject_class)
+            else self._known_iri(subject_class)
         )
 
         property_reference = (
@@ -3325,7 +3334,7 @@ class FOLIO(_OntologyState):
             object_iri = (
                 object_class.iri
                 if isinstance(object_class, OWLClass)
-                else self.normalize_iri(object_class)
+                else self._known_iri(object_class)
             )
         else:
             object_iri = None
