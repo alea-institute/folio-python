@@ -732,18 +732,22 @@ class FOLIO(_OntologyState):
             github_repo_owner (str): The owner of the GitHub repository.
             github_repo_name (str): The name of the GitHub repository.
             github_repo_branch (str): The branch of the GitHub repository.
-            use_cache (bool): Whether to use the local cache.
+            use_cache (bool): Whether to use the local cache. A cache folder that
+                cannot be read or written is logged and does not stop the load.
         """
         owl_buffer: Optional[str] = None
         if use_cache:
             # Load the ontology from the cache
-            owl_buffer = FOLIO.load_cache(
-                source_type=source_type,
-                http_url=http_url,
-                github_repo_owner=github_repo_owner,
-                github_repo_name=github_repo_name,
-                github_repo_branch=github_repo_branch,
-            )
+            try:
+                owl_buffer = FOLIO.load_cache(
+                    source_type=source_type,
+                    http_url=http_url,
+                    github_repo_owner=github_repo_owner,
+                    github_repo_name=github_repo_name,
+                    github_repo_branch=github_repo_branch,
+                )
+            except OSError as e:
+                LOGGER.warning("Could not read the ontology cache: %s", e)
 
         if not owl_buffer:
             if source_type == "github":
@@ -768,14 +772,17 @@ class FOLIO(_OntologyState):
 
             # Save the downloaded ontology; a cache hit is already on disk
             if use_cache:
-                FOLIO.save_cache(
-                    buffer=owl_buffer,
-                    source_type=source_type,
-                    http_url=http_url,
-                    github_repo_owner=github_repo_owner,
-                    github_repo_name=github_repo_name,
-                    github_repo_branch=github_repo_branch,
-                )
+                try:
+                    FOLIO.save_cache(
+                        buffer=owl_buffer,
+                        source_type=source_type,
+                        http_url=http_url,
+                        github_repo_owner=github_repo_owner,
+                        github_repo_name=github_repo_name,
+                        github_repo_branch=github_repo_branch,
+                    )
+                except OSError as e:
+                    LOGGER.warning("Could not write the ontology cache: %s", e)
 
         return owl_buffer
 
