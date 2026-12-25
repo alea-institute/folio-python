@@ -37,3 +37,12 @@ def test_ontology_loads_and_refreshes_with_any_declaration(monkeypatch, declarat
     assert [item.label for item in graph.classes] == ["Café 法律"]
     graph.refresh()
     assert [item.label for item in graph.classes] == ["Café 法律"]
+
+
+def test_parse_owl_still_accepts_utf8_bytes(local_graph):
+    graph = local_graph()
+    document = '<?xml version="1.0" encoding="UTF-8"?>\n' + DOCUMENT
+
+    graph.parse_owl(document.encode("utf-8"))
+
+    assert [item.label for item in graph.classes] == ["Café 法律"]
