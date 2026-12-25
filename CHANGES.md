@@ -22,6 +22,7 @@ Unreleased
 * Fixed (kaos path): combining marks stay inside their word, so Hindi and Hebrew labels that differ only by vowel marks no longer count as exact matches for each other (#77)
 * Changed: `search_expanded()` returns no hits and skips the LLM when `limit` is zero or negative; it used to return one hit (#78)
 * Fixed: `query(branch=...)` accepts a `FOLIOTypes` member as well as its value or name (#79)
+* Fixed: `for owl_class in folio` visits each class once and stops. It used to yield `None` forever after the last class (#91)
 * Fixed: `search_by_llm()` and `parallel_search_by_llm()` drop classes that the model names from outside the search set. The search set may be any iterable, including a generator (#85, replacing #80)
 * Docs: corrected the README's `[search]` requirements and default LLM model, the `FOLIO()` docstring's precedence for `llm_kwargs` over `effort` and `tier`, and the comments in `examples/basic_search.py` (#67)
 * Docs: `examples/llm_search.py` runs with one OpenAI API key and skips the Anthropic search when that key is absent (#81)
