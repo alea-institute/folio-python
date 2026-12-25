@@ -646,7 +646,8 @@ async def search_expanded(
     Args:
         folio (FOLIO): The FOLIO instance.
         query (str): The user query.
-        limit (int): Maximum number of fused hits to return.
+        limit (int): Maximum number of fused hits to return. Zero or a negative
+            value returns no hits without calling the LLM.
         include_definitions (bool): Also search definitions (lower weight).
         max_expansions (int): Maximum LLM expansions to use (0 disables the LLM).
         timeout (float): Hard timeout in seconds for the LLM call.
@@ -671,9 +672,9 @@ async def search_expanded(
     """
     started = time.perf_counter()
     query = unicodedata.normalize("NFKC", query or "").strip()[:MAX_QUERY_CHARS]
-    limit = max(int(limit), 1)
+    limit = int(limit)
     per_term = max(int(per_term_limit), limit)
-    if not query:
+    if not query or limit <= 0:
         return ExpandedSearchResult(query, [], [], "none")
 
     def searches_for(term: str) -> List[Awaitable[List[Tuple[str, Optional[float]]]]]:

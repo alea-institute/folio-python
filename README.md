@@ -307,7 +307,7 @@ provider; the arguments to `search_expanded()` are:
 | Argument | Default | Meaning |
 | --- | --- | --- |
 | `query` | Required | Natural-language query to expand and search. |
-| `limit` | `10` | Maximum number of returned hits; use a positive value. |
+| `limit` | `10` | Maximum number of returned hits; zero or a negative value returns none. |
 | `include_definitions` | `True` | Also search definitions, with lower weight than labels. |
 | `max_expansions` | `8` | Maximum expansion terms used, bounded to 0–10; `0` disables expansion. |
 | `timeout` | `10.0` | LLM-call timeout in seconds, not a deadline for the entire search. |
