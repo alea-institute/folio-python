@@ -3,7 +3,7 @@
 ## State on 2026-12-25
 
 - **Thirteen fix PRs are open against `main`, #54 to #66.** The PR that adds this file is the fourteenth.
-- **They merge together.** A trial merge of #54 to #66, in the order below, had no conflicts. Lint, format, and types passed. The full suite failed only the four sandbox tests listed under Constraints, plus one timing test, which passed on rerun without other suites running beside it.
+- **They merge together.** A trial merge of #54 to #66 in the order below, then this PR, had no conflicts. Lint, format, and types passed, and the full suite failed only the four sandbox tests listed under Constraints. An earlier run beside other suites also failed one timing test, `test_kaos_search_does_not_block_event_loop`; its stall times match `main`.
 - **The 2026-12-10 plans all shipped.** `main` contains every `session/1210-*` branch, including `session/1210-fp-11` (merged as #37).
 
 ## Suggested merge order
@@ -42,12 +42,12 @@ Since #39, cache files are readable only by the user who wrote them (mode 0600).
 ## Constraints
 
 - The cloud sandbox blocks GitHub's API and `github.com` file downloads. Four live tests fail there on `main` too: `test_list_branches`, `test_load_owl`, `test_load_owl_http`, and `test_load_owl_nocache`.
-- CI downloads the ontology in every Linux job. While eight PRs ran at once, the raw file host answered `503 Backend.max_conn reached`, and one job failed on each of #55 and #58.
+- CI downloads the ontology in every Linux job. The raw file host sometimes answered `503 Backend.max_conn reached`, and one job failed on each of #55, #58, and #66.
 - No paid model provider was called. `examples/llm_search.py` and `examples/initialize_client.py` were not run.
 - `CHANGES.md` is unchanged in all fourteen PRs.
 
 ## Next step
 
-Rerun the failed job on #55 and on #58, then review and merge in the order above. Add the `CHANGES.md` entries at release time.
+Rerun the failed job on each of #55, #58, and #66, then review and merge in the order above. Add the `CHANGES.md` entries at release time.
 
 To resume, read `docs/handoffs/2026-12-24-drain-search-export-fixes.md`. There is no private companion.
