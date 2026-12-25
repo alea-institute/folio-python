@@ -1,5 +1,7 @@
 """Cached fuzzy searches must share one copy of the searched text."""
 
+import unicodedata
+
 import pytest
 
 import folio.graph
@@ -73,3 +75,44 @@ def test_alias_heavy_classes_do_not_crowd_out_others(graph, limit):
     assert len(iris) == len(set(iris)) == min(limit, 20)
     scores = [score for _, score in results]
     assert scores == sorted(scores, reverse=True)
+
+
+def test_later_searches_do_not_compose_the_ontology_again(graph, monkeypatch):
+    graph.search_by_label("contract 1")
+    graph.search_by_label("contract 1", include_alt_labels=False)
+    graph.search_by_definition("definition 1")
+
+    composed = []
+    normalize = unicodedata.normalize
+
+    def recording(form, text):
+        composed.append(text)
+        return normalize(form, text)
+
+    monkeypatch.setattr(unicodedata, "normalize", recording)
+    for query in ("contract 1", "contract 2"):
+        graph.search_by_label(query)
+        graph.search_by_label(query, include_alt_labels=False)
+        graph.search_by_definition(query)
+
+    assert set(composed) == {"contract 1", "contract 2"}
+
+
+def test_edited_definition_reaches_the_next_search(graph):
+    assert graph.search_by_definition("maritime salvage")[0][0].iri != BASE + "7"
+
+    graph[BASE + "7"].definition = "A maritime salvage claim."
+
+    assert graph.search_by_definition("maritime salvage")[0][0].iri == BASE + "7"
+
+
+def test_classes_without_a_definition_are_not_returned(local_graph, graph):
+    mixed = local_graph(
+        f'<owl:Class rdf:about="{BASE}bare"><rdfs:label>Lease</rdfs:label></owl:Class>'
+        f'<owl:Class rdf:about="{BASE}defined"><rdfs:label>Rent</rdfs:label>'
+        "<skos:definition>A lease payment.</skos:definition></owl:Class>"
+    )
+
+    assert [c.iri for c, _ in mixed.search_by_definition("lease")] == [BASE + "defined"]
+    mixed["defined"].definition = None
+    assert mixed.search_by_definition("lease") == []

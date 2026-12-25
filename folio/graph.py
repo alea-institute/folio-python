@@ -63,6 +63,7 @@ from folio.expansion import (
 )
 from folio.iri import MAX_IRI_ATTEMPTS, generate_iri
 from folio import kaos_search
+from folio.fuzzy_search import FuzzyCorpus, compose_accents
 from folio.logger import get_logger
 from folio.models import OWLClass, OWLNode, OWLObjectProperty, NSMAP
 
@@ -276,9 +277,8 @@ def _parse_relevance(value: object) -> int | float:
 
 
 def _nfc(text: str) -> str:
-    """Compose accents, so both Unicode spellings of a letter compare equal."""
-    # A missing query, such as an absent definition, stays a search for nothing.
-    return unicodedata.normalize("NFC", text) if text else text
+    """Compose the accents of a query; a missing one stays a search for nothing."""
+    return compose_accents(text) or text
 
 
 def _accent_forms(prefix: str) -> List[str]:
@@ -345,7 +345,7 @@ class _OntologyState:
         self._ci_prefix_cache: Dict[str, List[OWLClass]] = {}
         self._prefix_rank_bonus: List[float] = []
         self._kaos_indices = kaos_search.KaosSearchIndices()
-        self._fuzzy_corpora: Dict[str, Tuple[str, ...]] = {}
+        self._fuzzy_corpora: Dict[str, FuzzyCorpus] = {}
         self.triples: List[Tuple[str, str, str]] = []
 
     def _set_triple_snapshot(self, triples: Tuple[Tuple[str, str, str], ...]) -> None:
@@ -1927,7 +1927,7 @@ class FOLIO(_OntologyState):
     @lru_cache(maxsize=DEFAULT_SEARCH_CACHE_SIZE)
     def _basic_search(
         query: str,
-        search_list: Tuple[str, ...],
+        search_list: Tuple[Optional[str], ...],
         limit: int = 10,
         search_type: Literal["string", "token"] = "string",
     ) -> List[Tuple[str, int | float, int]]:
@@ -1986,13 +1986,14 @@ class FOLIO(_OntologyState):
             hits, key=lambda x: (-x[1], -similarity.get(x[2], 0), len(x[0]), x[2])
         )[:limit]
 
-    def _shared_corpus(self, name: str, texts: Tuple[str, ...]) -> Tuple[str, ...]:
-        """Return one tuple for equal texts, so cached searches share its memory."""
+    def _shared_corpus(
+        self, name: str, texts: Tuple[Optional[str], ...]
+    ) -> FuzzyCorpus:
+        """Return one prepared corpus for equal texts, so searches share its work."""
         shared = self._fuzzy_corpora.get(name)
-        if shared == texts:
-            return shared
-        self._fuzzy_corpora[name] = texts
-        return texts
+        if shared is None or shared.source != texts:
+            shared = self._fuzzy_corpora[name] = FuzzyCorpus(texts)
+        return shared
 
     def search_by_label(
         self, label: str, include_alt_labels: bool = True, limit: int = 10
@@ -2034,8 +2035,7 @@ class FOLIO(_OntologyState):
             else tuple(self.label_to_index)
         )
         search_labels = self._shared_corpus(
-            "all labels" if include_alt_labels else "primary labels",
-            tuple(map(_nfc, labels)),
+            "all labels" if include_alt_labels else "primary labels", labels
         )
 
         def find(count: int) -> List[Tuple[str, int | float, int]]:
@@ -2131,15 +2131,10 @@ class FOLIO(_OntologyState):
         if limit <= 0:
             return []
 
-        definitions = [
-            (i, _nfc(c.definition))
-            for i, c in enumerate(self.classes)
-            if c.definition is not None
-        ]
-        if not definitions:
-            return []
-        class_index, class_definitions = zip(*definitions)
-        class_definitions = self._shared_corpus("definitions", class_definitions)
+        # one entry per class; RapidFuzz skips the classes without a definition
+        class_definitions = self._shared_corpus(
+            "definitions", tuple([c.definition for c in self.classes])
+        )
 
         # use basic rapidfuzz convenience function for this
         results = []
@@ -2149,7 +2144,7 @@ class FOLIO(_OntologyState):
             # RapidFuzz still fills the page when nothing matches; drop those hits.
             if score <= 0:
                 break
-            results.append((self.classes[class_index[search_index]], score))
+            results.append((self.classes[search_index], score))
             if len(results) >= limit:
                 break
 
