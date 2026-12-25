@@ -1505,11 +1505,30 @@ class FOLIO(_OntologyState):
                 memberships.add(branch)
                 pending.extend(children.get(current, ()))
 
+        # Start from the few locatedIn links and check what surrounds each one;
+        # visiting every class element instead takes most of this method's time.
         sources: Dict[str, set[str]] = {}
         about = self.get_ns_tag("rdf", "about")
         resource = self.get_ns_tag("rdf", "resource")
+        located_in = NSMAP["rdfs"] + "locatedIn"
         assert self.tree is not None
-        for node in self.tree.findall("owl:Class", NSMAP):
+        for on_property in self.tree.iter(self.get_ns_tag("owl", "onProperty")):
+            if on_property.get(resource) != located_in:
+                continue
+            restriction = on_property.getparent()
+            subclass = None if restriction is None else restriction.getparent()
+            node = None if subclass is None else subclass.getparent()
+            if (
+                restriction is None
+                or subclass is None
+                or node is None
+                or node.getparent() is not self.tree
+                or restriction.tag != self.get_ns_tag("owl", "Restriction")
+                or subclass.tag != self.get_ns_tag("rdfs", "subClassOf")
+                or subclass.get(resource) is not None
+                or node.tag != self.get_ns_tag("owl", "Class")
+            ):
+                continue
             source = node.get(about)
             if (
                 source is None
@@ -1523,31 +1542,22 @@ class FOLIO(_OntologyState):
                 )
             ):
                 continue
-            restrictions = (
-                restriction
-                for subclass in node.findall("rdfs:subClassOf", NSMAP)
-                if subclass.get(resource) is None
-                for restriction in subclass.findall("owl:Restriction", NSMAP)
-            )
-            for restriction in restrictions:
-                properties = restriction.findall("owl:onProperty", NSMAP)
-                targets = restriction.findall("owl:someValuesFrom", NSMAP)
-                if len(properties) != 1 or len(targets) != 1:
-                    continue
-                if any(
-                    len(operand) or (operand.text or "").strip()
-                    for operand in properties + targets
-                ):
-                    continue
-                if properties[0].get(resource) != NSMAP["rdfs"] + "locatedIn":
-                    continue
-                target = targets[0].get(resource)
-                if (
-                    target is not None
-                    and target != source
-                    and FOLIOTypes.LOCATION in branches.get(target, ())
-                ):
-                    sources.setdefault(target, set()).add(source)
+            properties = restriction.findall("owl:onProperty", NSMAP)
+            targets = restriction.findall("owl:someValuesFrom", NSMAP)
+            if len(properties) != 1 or len(targets) != 1:
+                continue
+            if any(
+                len(operand) or (operand.text or "").strip()
+                for operand in properties + targets
+            ):
+                continue
+            target = targets[0].get(resource)
+            if (
+                target is not None
+                and target != source
+                and FOLIOTypes.LOCATION in branches.get(target, ())
+            ):
+                sources.setdefault(target, set()).add(source)
 
         self._prefix_rank_bonus = []
         for cls in self.classes:
