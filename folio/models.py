@@ -342,30 +342,22 @@ class OWLClass(BaseModel):
             note_element.text = note
             owl_class.append(note_element)
 
-        # add the remaining single-valued annotations
+        # add the remaining single-valued annotations; the scheme and the source
+        # are links or text
         for prefix, name, value in (
             ("skos", "historyNote", self.history_note),
             ("skos", "editorialNote", self.editorial_note),
+            ("skos", "inScheme", self.in_scheme),
             ("dc", "identifier", self.identifier),
             ("dc", "description", self.description),
             ("v1", "country", self.country),
-        ):
-            if value:
-                annotation = lxml.etree.SubElement(
-                    owl_class, f"{{{NSMAP[prefix]}}}{name}"
-                )
-                annotation.text = value
-
-        # add the scheme and source, which are links or text
-        for prefix, name, value in (
-            ("skos", "inScheme", self.in_scheme),
             ("dc", "source", self.source),
         ):
             if value:
                 annotation = lxml.etree.SubElement(
                     owl_class, f"{{{NSMAP[prefix]}}}{name}"
                 )
-                if _is_iri(value):
+                if name in ("inScheme", "source") and _is_iri(value):
                     annotation.set(f"{{{NSMAP['rdf']}}}resource", value)
                 else:
                     annotation.text = value
