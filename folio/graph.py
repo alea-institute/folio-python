@@ -1795,6 +1795,7 @@ class FOLIO(_OntologyState):
             label (str): The label to search for.
             include_alt_labels (bool): Whether to include alternative labels.
             limit (int): The maximum number of distinct classes to return.
+                Zero or a negative value returns an empty list.
 
         Returns:
             List[Tuple[OWLClass, int | float]]: The list of search results with
@@ -1867,7 +1868,8 @@ class FOLIO(_OntologyState):
 
         Args:
             definition (str): The definition to search for.
-            limit (int): The maximum number of results to return.
+            limit (int): The maximum number of results to return. Zero or a
+                negative value returns an empty list.
 
         Returns:
             List[Tuple[OWLClass, int | float]]: The list of search results with
@@ -1887,6 +1889,9 @@ class FOLIO(_OntologyState):
             raise RuntimeError(
                 "search extra must be installed to use search functions: pip install folio-python[search]"
             )
+
+        if limit <= 0:
+            return []
 
         definitions = [
             (i, c.definition)
@@ -1912,6 +1917,8 @@ class FOLIO(_OntologyState):
         self, label: str, include_alt_labels: bool, limit: int
     ) -> List[Tuple[OWLClass, int | float]]:
         """Label search backed by the kaos-nlp-core trigram BM25 index."""
+        if limit <= 0:
+            return []
 
         def source() -> List[str]:
             if not include_alt_labels:
@@ -2015,7 +2022,8 @@ class FOLIO(_OntologyState):
         Args:
             query (str): The query to search for.
             search_set (List[OWLClass]): The list of OWL classes to search.
-            limit (int): The maximum number of results to return.
+            limit (int): The maximum number of results to return. Zero or a
+                negative value returns an empty list without calling the LLM.
             scale (int): The scale for the LLM relevancy scoring.
             include_reason (bool): Whether to include the reason for the search.
 
@@ -2028,6 +2036,9 @@ class FOLIO(_OntologyState):
             raise RuntimeError(
                 "search extra must be installed to use llm search functions: pip install folio-python[search]"
             )
+
+        if limit <= 0:
+            return []
 
         # set up instructions based on args
         instructions = [
@@ -2122,7 +2133,8 @@ class FOLIO(_OntologyState):
         Args:
             query (str): The query to search for.
             search_sets (List[List[OWLClass]]): The list of search sets to search; if None, use all classes.
-            limit (int): The maximum number of results to return.
+            limit (int): The maximum number of results to return. Zero or a
+                negative value returns an empty list without calling the LLM.
             scale (int): The scale for the LLM relevancy scoring.
             include_reason (bool): Whether to include the reason for the search.
             max_depth (int): The maximum depth to search for classes if search_sets is None.
@@ -2136,6 +2148,9 @@ class FOLIO(_OntologyState):
             raise RuntimeError(
                 "search extra must be installed to use llm search functions: pip install folio-python[search]"
             )
+
+        if limit <= 0:
+            return []
 
         # get the search sets
         if search_sets is None:
