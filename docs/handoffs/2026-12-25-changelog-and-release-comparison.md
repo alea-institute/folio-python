@@ -4,15 +4,18 @@ There is no private companion to this file. It follows `2026-12-25-review-87-97.
 
 ## State on 2026-12-25
 
-Three pull requests are open against `main`:
+Four pull requests are open against `main`:
 
 | PR | Change |
 | --- | --- |
+| #105 | The test that times the event loop starts from a collected heap, which repairs CI on `main` |
 | #102 | Threads that read a graph during `refresh()` see one ontology |
 | #103 | Loading builds the prefix ranking table from location links alone |
 | #104 | Changelog since 0.4.2, corrected docstrings, and this file |
 
-They touch different files or lines, so #102 and #103 merge in either order. Merge #104 last: its changelog describes the other two. If one of them does not merge, delete its line.
+**Merge #105 first.** CI on `main` has failed in one test since #94: a garbage collection of about 100 ms moved into the time that the test measures. #102 and #104 fail for the same reason until they run against a `main` with #105.
+
+Then #102 and #103 merge in either order. Merge #104 last: its changelog describes the others. If one of them does not merge, delete its line.
 
 ## How the comparison ran
 
@@ -29,7 +32,8 @@ They touch different files or lines, so #102 and #103 merge in either order. Mer
 
 1. Loading from the cache takes about 0.1 to 0.2 s longer than in 0.4.2, even with #103.
 2. `parse_owl()` on a loaded graph changes it in place, so other threads can see part of the new ontology. `refresh()` does not have this limit.
-3. `FOLIO()` without an API key logs a full traceback and continues, as 0.4.2 does.
+3. With a graph in memory, a full garbage collection stops every thread for about 100 ms, as in 0.4.2. A server can call `gc.collect()` and `gc.freeze()` after loading.
+4. `FOLIO()` without an API key logs a full traceback and continues, as 0.4.2 does.
 
 ## Questions for the owner
 
@@ -42,4 +46,4 @@ They touch different files or lines, so #102 and #103 merge in either order. Mer
 
 ## Next step
 
-Merge #102 and #103, then #104. The version stays 0.4.2 until the owner decides on a release.
+Merge #105, rerun CI on the others, then merge #102, #103, and #104. The version stays 0.4.2 until the owner decides on a release.

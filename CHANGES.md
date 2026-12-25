@@ -88,6 +88,7 @@ These can change what existing code receives. Start here when upgrading.
 * README and docstrings: `branch` accepts a `FOLIOTypes` member; corrected what `parse_owl()`, `parse_owl_class()`, and `get_folio_branches()` return (#104)
 * `examples/llm_search.py` runs with one OpenAI API key and skips the Anthropic search when that key is absent (#81)
 * CI runs the cache-pressure tests on Linux (#32)
+* The test that times the event loop starts from a collected heap (#105)
 * `uv.lock` refreshed within the declared ranges, including `lxml` 6.2.1, `pydantic` 2.14.4, and `httpx` 0.29.0. The ranges that installers use are unchanged (#82)
 * Changelog and review handoffs (#83, #86, #97, #101)
 
