@@ -2173,7 +2173,9 @@ class FOLIO(_OntologyState):
             else:
                 llm_results = []
 
-            # filter and return the results, skipping malformed items
+            # filter and return the results, skipping malformed items and
+            # classes that the model named from outside the search set
+            offered_iris = {owl_class.iri for owl_class in search_set}
             seen_iris = set()
             search_results: List[LLMSearchResult] = []
             for result in llm_results if isinstance(llm_results, list) else []:
@@ -2183,6 +2185,7 @@ class FOLIO(_OntologyState):
                 if (
                     isinstance(iri, str)
                     and iri not in seen_iris
+                    and iri in offered_iris
                     and iri in self.iri_to_index
                 ):
                     seen_iris.add(iri)
