@@ -103,6 +103,7 @@ async def test_llm_defaults_for_missing_score_and_reason(llm_graph):
         (float("inf"), 0),
         ([9], 0),
         (True, 0),
+        (10**400, 10**400),
     ],
 )
 async def test_unusual_relevance_keeps_the_other_results(

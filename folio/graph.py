@@ -228,7 +228,8 @@ def _parse_relevance(value: object) -> int | float:
         value = int(value) if value.is_integer() else value
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return 0
-    return value if math.isfinite(value) else 0
+    # isfinite() overflows on an int too large for a float; every int is finite.
+    return value if isinstance(value, int) or math.isfinite(value) else 0
 
 
 # pylint: disable=too-many-instance-attributes
