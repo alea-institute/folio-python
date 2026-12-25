@@ -19,7 +19,8 @@ Scores are on the same 0-100 scale as the RapidFuzz path (higher is better and
 results are returned in descending score order).  A result's score is its BM25
 score relative to the best hit, multiplied by the best hit's lexical overlap
 with the query (trigram Dice coefficient for labels, query-word coverage for
-definitions); exact label matches score 100.
+definitions); exact label matches score 100.  Equal scores keep graph order, so
+the same search on the same ontology always returns the same page.
 
 Set the environment variable ``FOLIO_SEARCH_BACKEND=rapidfuzz`` to force the
 RapidFuzz implementation even when kaos-nlp-core is installed.
@@ -118,6 +119,30 @@ def _build(texts: Sequence[str], tokenize: Callable[[str], List[str]]) -> Any:
     return index
 
 
+# Reading this many hits costs about as much as reading ten, and it completes most
+# ties at the page's edge without a second query.
+_FIRST_FETCH = 250
+
+
+def _best_hits(index: Any, tokens: List[str], top_k: int) -> List[Tuple[int, float]]:
+    """Return the ``top_k`` best ``(document, score)`` pairs, ties in document order.
+
+    The index returns equal scores in a random order and can cut the page inside a
+    tie, so read past the page until its lowest score is complete.
+    """
+    fetch = max(top_k + 1, _FIRST_FETCH)
+    while True:
+        hits = [
+            (hit.doc_id, float(hit.score))
+            for hit in index.query_bm25(tokens, top_k=fetch)
+        ]
+        if len(hits) < fetch or hits[-1][1] < hits[top_k - 1][1]:
+            break
+        fetch *= 4
+    hits.sort(key=lambda hit: (-hit[1], hit[0]))
+    return hits[:top_k]
+
+
 def _scale(
     hits: Sequence[Tuple[int, float]], quality: float
 ) -> List[Tuple[int, float]]:
@@ -151,9 +176,9 @@ class LabelIndex:
         exact = self._normalized.get(" ".join(words), [])
         exact_set = set(exact)
         ranked = [
-            (hit.doc_id, float(hit.score))
-            for hit in self._index.query_bm25(query_trigrams, top_k=top_k)
-            if hit.doc_id not in exact_set
+            hit
+            for hit in _best_hits(self._index, query_trigrams, top_k)
+            if hit[0] not in exact_set
         ]
         quality = (
             _dice(query_trigrams, tokenize_trigrams(self.labels[ranked[0][0]]))
@@ -177,10 +202,7 @@ class DefinitionIndex:
         words = tokenize_words(query)
         if not words or top_k <= 0 or not self._texts:
             return []
-        ranked = [
-            (hit.doc_id, float(hit.score))
-            for hit in self._index.query_bm25(words, top_k=top_k)
-        ]
+        ranked = _best_hits(self._index, words, top_k)
         quality = 0.0
         if ranked:
             query_words = set(words)
