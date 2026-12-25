@@ -318,7 +318,7 @@ class FOLIO(_OntologyState):
             use_cache (bool): Whether to use the local cache
             llm (Optional[BaseAIModel]): an alea_llm_client BaseAIModel instance for searching via decoder
             llm_kwargs (Optional[dict]): Extra kwargs passed to LLM calls (e.g. reasoning_effort, service_tier).
-                If effort/tier are also provided, they are merged (effort/tier take precedence).
+                If effort/tier are also provided, they are merged (llm_kwargs take precedence).
             effort (Optional[str]): Universal effort level ("low", "medium", "high").
                 Translates to provider-specific params via get_llm_kwargs.
             tier (Optional[str]): Universal service tier ("flex", "standard", "priority").
