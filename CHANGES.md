@@ -12,7 +12,7 @@ These can change what existing code receives. Start here when upgrading.
 * `get_children()`, `get_parents()`, `get_subgraph()`, and the branch getters return each class once. A class with several parents used to appear several times, so counts fall: `get_areas_of_law()` returns 161 classes instead of 174. The order of first appearance is unchanged (#43)
 * `search_by_prefix()` ranks results by relevance in both case modes: primary labels before aliases, then exact matches, shorter labels, shallower classes, and well-referenced locations. California now precedes Caldas for `Cal`, and Tax Law comes first for `Tax`. The same classes match (#33)
 * Without `kaos-nlp-core`, `search_by_definition()` orders equal scores by similarity to the whole definition instead of by position in the graph. On the 28 labelled queries, the right class reaches the first five results in 89%, up from 0%. Scores are unchanged (#74)
-* Among equally similar definitions, one that defines the query itself comes first, then those that use the whole query earliest, then the shortest: "Book" returns "Book" first (#100)
+* Without `kaos-nlp-core`, among equally similar definitions, one that defines the query itself comes first, then those that use the whole query earliest, then the shortest: "Book" returns "Book" first (#100)
 * Without `kaos-nlp-core`, `search_by_label()` and `search_by_definition()` omit classes that score zero. An empty or unmatched query returns `[]` or a short page instead of arbitrary classes (#76)
 * With `kaos-nlp-core`, equal scores keep graph order. The same search used to return a different page from one call to the next, and so did `search_expanded()` (#90)
 * `query()` and `query_properties()` return `[]` for a zero or negative limit instead of one match (#44)
@@ -41,7 +41,7 @@ These can change what existing code receives. Start here when upgrading.
 * `FOLIO()` loads when the cache folder cannot be created, read, or written, as in a container with a read-only home folder. Direct `load_cache()` and `save_cache()` calls still raise (#70)
 * A `refresh()` that fails leaves the live graph intact instead of empty (#42)
 * `refresh()` rebuilds the object properties. It used to add a second copy of each (#38)
-* Other threads can read a graph while `refresh()` runs. Each lookup, traversal, search, or query reads either the old ontology or the new one; it could raise `IndexError` or miss matches (#102)
+* Other threads can read a graph while `refresh()` runs. Each lookup, traversal, search, or query reads either the old ontology or the new one, even if an LLM answers in between; it could raise `IndexError`, miss matches, or mix both (#106)
 * `parse_owl()` on a loaded graph adds the new ontology without repeating existing links, and kaos searches include the new classes (#94)
 * `dc:source` links and textual `rdfs:isDefinedBy` values are no longer dropped. On the published ontology, `OWLClass.source` is newly filled on 232 classes and `is_defined_by` on 250 (#72)
 * Object properties without a preferred label keep their links between classes (#48)
@@ -73,11 +73,11 @@ These can change what existing code receives. Start here when upgrading.
 ### Speed and memory
 
 * Triple queries and `find_connections()` use indexes built on first use: 496 subject queries take 21 ms instead of 2.0 s. The indexes take 16.8 MB (#61)
-* RapidFuzz `search_by_definition()` compares only definitions that can still reach the page. The median uncached search in a mixed set takes 9 ms instead of 109 ms. The first search builds an index of about 10 MB; up to four stay in memory (#98)
+* RapidFuzz `search_by_definition()` compares only definitions that can still reach the page. With the default limit of ten, the median uncached search takes 17 ms instead of 98 ms; with a limit of one, it takes about 7 ms, as before. The first search builds an index of about 10 MB; up to four stay in memory (#98)
 * RapidFuzz searches prepare the searched text once per graph. A repeated `search_by_label()` takes 1.8 ms instead of 2.6 ms (#87)
 * Cached fuzzy searches share one copy of the text, which cuts their memory from 81.3 MB to 1.5 MB (#63)
 * A load from the cache no longer rewrites the cache file (#60)
-* The prefix ranking table takes 75 ms of each load instead of the 280 ms that #33 added. Loading from the cache still takes about 0.1 to 0.2 s longer than in 0.4.2, which did less work (#103)
+* The prefix ranking table takes 75 ms of each load instead of the 280 ms that #33 added. Loading from the cache still takes about 0.1 to 0.3 s longer than in 0.4.2, which did less work (#103)
 * `normalize_iri()` no longer keeps every distinct argument for the life of the process (#46)
 * `get_ns_tag()` no longer does either (#96)
 
@@ -85,7 +85,7 @@ These can change what existing code receives. Start here when upgrading.
 
 * README: a guide to `search_expanded()`, with a runnable offline example (#34)
 * README: corrected `[search]` requirements and default LLM model; `FOLIO()` docstring: `llm_kwargs` takes precedence over `effort` and `tier` (#67)
-* README and docstrings: `branch` accepts a `FOLIOTypes` member; corrected what `parse_owl()`, `parse_owl_class()`, and `get_folio_branches()` return (#104)
+* README and docstrings: `branch` accepts a `FOLIOTypes` member; corrected what `parse_owl()`, `parse_owl_class()`, and `get_folio_branches()` return (#107)
 * `examples/llm_search.py` runs with one OpenAI API key and skips the Anthropic search when that key is absent (#81)
 * CI runs the cache-pressure tests on Linux (#32)
 * The test that times the event loop starts from a collected heap (#105)

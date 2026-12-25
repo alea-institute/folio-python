@@ -9,13 +9,15 @@ Four pull requests are open against `main`:
 | PR | Change |
 | --- | --- |
 | #105 | The test that times the event loop starts from a collected heap, which repairs CI on `main` |
-| #102 | Threads that read a graph during `refresh()` see one ontology |
+| #106 | Threads that read a graph during `refresh()` see one ontology |
 | #103 | Loading builds the prefix ranking table from location links alone |
-| #104 | Changelog since 0.4.2, corrected docstrings, and this file |
+| #107 | Changelog since 0.4.2, corrected docstrings, and this file |
 
-**Merge #105 first.** CI on `main` has failed in one test since #94: a garbage collection of about 100 ms moved into the time that the test measures. #102 and #104 fail for the same reason until they run against a `main` with #105.
+**Merge #105 first.** CI on `main` has failed in one test since #94: a garbage collection of about 100 ms moved into the time that the test measures. #106 and #107 fail for the same reason until they run against a `main` with #105.
 
-Then #102 and #103 merge in either order. Merge #104 last: its changelog describes the others. If one of them does not merge, delete its line.
+An independent review replaced two pull requests. **#106 replaces #102**, which still mixed two ontologies in `get_folio_branches()`, `search_expanded()`, and the LLM searches. **#107 replaces #104**, whose changelog credited a RapidFuzz-only order to both backends. Close #102 and #104 without merging.
+
+Then #106 and #103 merge in either order. Merge #107 last: its changelog describes the others. If one of them does not merge, delete its line.
 
 ## How the comparison ran
 
@@ -30,7 +32,7 @@ Then #102 and #103 merge in either order. Merge #104 last: its changelog describ
 
 ## Limits that remain
 
-1. Loading from the cache takes about 0.1 to 0.2 s longer than in 0.4.2, even with #103.
+1. Loading from the cache takes about 0.1 to 0.3 s longer than in 0.4.2, even with #103.
 2. `parse_owl()` on a loaded graph changes it in place, so other threads can see part of the new ontology. `refresh()` does not have this limit.
 3. With a graph in memory, a full garbage collection stops every thread for about 100 ms, as in 0.4.2. A server can call `gc.collect()` and `gc.freeze()` after loading.
 4. `FOLIO()` without an API key logs a full traceback and continues, as 0.4.2 does.
@@ -46,4 +48,4 @@ Then #102 and #103 merge in either order. Merge #104 last: its changelog describ
 
 ## Next step
 
-Merge #105, rerun CI on the others, then merge #102, #103, and #104. The version stays 0.4.2 until the owner decides on a release.
+Merge #105, rerun CI on the others, then merge #106, #103, and #107. The version stays 0.4.2 until the owner decides on a release.
