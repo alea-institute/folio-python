@@ -24,7 +24,7 @@ import threading
 import time
 import traceback
 from collections import deque
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from copy import copy
 from dataclasses import replace
 from enum import Enum
@@ -306,13 +306,21 @@ class _OntologyState:
         self.triples: List[Tuple[str, str, str]] = []
 
     def _set_triple_snapshot(self, triples: Tuple[Tuple[str, str, str], ...]) -> None:
-        """Replace the triple snapshot and give it a fresh query cache."""
+        """Replace the triple snapshot and give it fresh query indexes."""
+        # Each position is indexed on first use, in graph order.
+        indexes: Dict[int, Dict[str, List[Tuple[str, str, str]]]] = {}
 
-        @lru_cache(maxsize=DEFAULT_SEARCH_CACHE_SIZE)
         def matching_triples(
             position: Literal[0, 1, 2], value: str
-        ) -> Tuple[Tuple[str, str, str], ...]:
-            return tuple(triple for triple in triples if triple[position] == value)
+        ) -> Sequence[Tuple[str, str, str]]:
+            index = indexes.get(position)
+            if index is None:
+                index = {}
+                for triple in triples:
+                    index.setdefault(triple[position], []).append(triple)
+                # Publish only a complete index to concurrent readers.
+                indexes[position] = index
+            return index.get(value, ())
 
         self._cached_triples = triples
         self._matching_triples = matching_triples
