@@ -1666,6 +1666,9 @@ class FOLIO(_OntologyState):
         """
         Refresh the FOLIO ontology, retaining the live graph if refresh raises.
 
+        When the graph uses the disk cache, the refreshed ontology replaces the
+        cached one, so later graphs load it too.
+
         Returns:
             None
         """
@@ -1694,6 +1697,20 @@ class FOLIO(_OntologyState):
         vars(self).update({field: vars(candidate)[field] for field in fresh_state})
         end_time = time.time()
         LOGGER.info("Parsed FOLIO ontology in %.2f seconds", end_time - start_time)
+
+        # store only an ontology that parsed
+        if self.use_cache:
+            try:
+                FOLIO.save_cache(
+                    buffer=owl_buffer,
+                    source_type=self.source_type,
+                    http_url=self.http_url,
+                    github_repo_owner=self.github_repo_owner,
+                    github_repo_name=self.github_repo_name,
+                    github_repo_branch=self.github_repo_branch,
+                )
+            except OSError as e:
+                LOGGER.warning("Could not cache the refreshed ontology: %s", e)
 
     def search_by_prefix(
         self, prefix: str, case_sensitive: bool = False

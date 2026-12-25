@@ -85,6 +85,8 @@ def test_refresh_failure_preserves_graph_and_retry_replaces_it(
         return ontology("Renewed")
 
     monkeypatch.setattr(FOLIO, "load_owl", staticmethod(load_owl))
+    # refresh() also caches the ontology; keep this one out of the real cache.
+    monkeypatch.setattr(FOLIO, "save_cache", staticmethod(lambda **kwargs: None))
     graph = FOLIO(source_type="http", http_url=source)
     original_tree = graph.tree
     original_parser = graph.parser
