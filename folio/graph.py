@@ -1208,12 +1208,12 @@ class FOLIO(_OntologyState):
         else:
             LOGGER.debug("Unknown node type: %s", node.tag)
 
-    def parse_owl(self, buffer: str) -> None:
+    def parse_owl(self, buffer: str | bytes) -> None:
         """
         Parse the FOLIO ontology in OWL format.
 
         Args:
-            buffer (str): The raw ontology buffer.
+            buffer (str | bytes): The raw ontology buffer; bytes must be UTF-8.
 
         Returns:
             lxml.etree.ElementTree: The parsed ontology tree.
@@ -1223,8 +1223,10 @@ class FOLIO(_OntologyState):
             encoding="utf-8", remove_comments=True, ns_clean=True
         )
 
-        # parse the buffer into a tree
-        self.tree = lxml.etree.fromstring(buffer, parser=self.parser)
+        # parse the buffer into a tree. lxml rejects a str with an encoding
+        # declaration; the parser's encoding overrides any declaration in bytes.
+        data = buffer.encode("utf-8") if isinstance(buffer, str) else buffer
+        self.tree = lxml.etree.fromstring(data, parser=self.parser)
 
         # Replace metadata only after valid XML is available. Held tuples remain
         # snapshots across reparses, refreshes and direct parse_node() calls.
