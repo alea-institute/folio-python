@@ -36,7 +36,7 @@ These can change what existing code receives. Start here when upgrading.
 * Downloads survive transient failures. Timeouts and dropped connections are retried (#37)
 * Downloads also retry HTTP 502, 503, and 504, up to three times, after 1, 2, and 4 seconds; other status errors are never retried. Each attempt allows 10 seconds to connect and 30 seconds for each wait for data (#68)
 * An ontology that starts with an XML encoding declaration parses (#59)
-* A download is read in the encoding that its XML declaration or byte order mark names, unless the server names one. An `ISO-8859-1` file used to load with its accents replaced by "�", and a UTF-16 file did not load (#112)
+* A download is read in the encoding that its XML declaration or byte order mark names, unless the server names one. An `ISO-8859-1` file used to load with its accents replaced by "�", and a UTF-16 file did not load (#111)
 * Cache files are replaced in one step, so a crash or another process never leaves or reads half a file (#39)
 * A damaged cache file no longer breaks every later `FOLIO()` call. It is downloaded again, parsed, and only then replaced. `load_cache()` returns `None` for a file that is not UTF-8 (#69)
 * `FOLIO()` loads when the cache folder cannot be created, read, or written, as in a container with a read-only home folder. Direct `load_cache()` and `save_cache()` calls still raise (#70)
