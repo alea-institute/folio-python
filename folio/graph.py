@@ -29,7 +29,7 @@ from collections.abc import Iterable, Sequence
 from copy import copy
 from dataclasses import replace
 from enum import Enum
-from functools import cache, lru_cache, partial
+from functools import lru_cache, partial
 from itertools import chain, islice
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -803,7 +803,7 @@ class FOLIO(_OntologyState):
         return owl_buffer
 
     @staticmethod
-    @cache
+    @lru_cache(maxsize=DEFAULT_SEARCH_CACHE_SIZE)
     def get_ns_tag(ns: str, tag: str) -> str:
         """
         Get the namespace tag for an XML element.
