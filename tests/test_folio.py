@@ -1,8 +1,10 @@
 # imports
+import json
 import sys
 
 # packages
 from copy import deepcopy
+from pathlib import Path
 
 import lxml.etree
 import pytest
@@ -452,6 +454,21 @@ def test_search_label(folio_graph):
 def test_search_definitions(folio_graph):
     for c, score in folio_graph.search_by_definition("air"):
         assert "air" in c.definition.lower()
+
+
+def test_rapidfuzz_definition_search_quality(folio_graph, monkeypatch):
+    """The labelled queries used to score no hits in 28 without kaos-nlp-core."""
+    monkeypatch.setenv("FOLIO_SEARCH_BACKEND", "rapidfuzz")
+    path = Path(__file__).parents[1] / "benchmarks" / "search_eval" / "queries.json"
+    queries = json.loads(path.read_text(encoding="utf-8"))["definition_queries"]
+
+    hits = 0
+    for item in queries:
+        expected = {entry["iri"] for entry in item["expected"]}
+        found = folio_graph.search_by_definition(item["query"], limit=5)
+        hits += any(owl_class.iri in expected for owl_class, _ in found)
+
+    assert hits / len(queries) >= 0.8
 
 
 def test_get_types(folio_graph):
