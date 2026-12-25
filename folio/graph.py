@@ -152,7 +152,7 @@ DEFAULT_MAX_TOKENS: int = 1024
 # default max depth for parallel search
 DEFAULT_SEARCH_MAX_DEPTH = 2
 
-# minimum length for prefix search
+# Unused: prefix search covers labels of every length. Kept for code that imports it.
 MIN_PREFIX_LENGTH: int = 3
 
 # Bound query-result caches so long-running processes cannot retain every unique search forever.
@@ -1471,12 +1471,7 @@ class FOLIO(_OntologyState):
 
         # now create the Trie for the labels in label_to_index and alt_label_to_index
         if marisa_trie is not None:
-            all_labels = [
-                label
-                for label in list(self.label_to_index.keys())
-                + list(self.alt_label_to_index.keys())
-                if len(label) >= MIN_PREFIX_LENGTH
-            ]
+            all_labels = [*self.label_to_index, *self.alt_label_to_index]
             self._label_trie = marisa_trie.Trie(all_labels)
 
             # build lowercase-to-original bridge dict and lowercase trie
