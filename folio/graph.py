@@ -25,15 +25,15 @@ import time
 import traceback
 import unicodedata
 from collections import deque
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from copy import copy
 from dataclasses import replace
 from enum import Enum
-from functools import lru_cache, partial
+from functools import lru_cache, partial, wraps
 from itertools import chain, islice
 from pathlib import Path
 from tempfile import NamedTemporaryFile
-from typing import Dict, List, Literal, Optional, Protocol, Tuple
+from typing import Any, Dict, List, Literal, Optional, Protocol, Tuple, TypeVar, cast
 
 # packages
 import httpx
@@ -336,6 +336,32 @@ def _capture_owl_node(node: lxml.etree._Element) -> OWLNode:
     return OWLNode(tag, tuple(node.attrib.items()), text, node.tail, tuple(children))
 
 
+_Method = TypeVar("_Method", bound=Callable[..., Any])
+
+
+def _reads_one_ontology(method: _Method) -> _Method:
+    """Run a method against one ontology, even if refresh() replaces it meanwhile.
+
+    refresh() replaces every field at once, so a method read one ontology if the
+    class list is the same before and after. If not, run it again on a view. The
+    method must not change the graph or use up an iterator that a caller passed.
+    """
+
+    @wraps(method)
+    def wrapper(self: "FOLIO", *args: Any, **kwargs: Any) -> Any:
+        classes = self.classes
+        try:
+            result = method(self, *args, **kwargs)
+            if classes is self.classes:
+                return result
+        except Exception:
+            if classes is self.classes:
+                raise
+        return method(self._view(), *args, **kwargs)
+
+    return cast(_Method, wrapper)
+
+
 class _OntologyState:
     """Fields owned by one parsed ontology, including its derived indexes."""
 
@@ -399,6 +425,9 @@ class FOLIO(_OntologyState):
 
     This class provides a Python library for working with FOLIO (Federated Open Legal Information Ontology) data.
     """
+
+    # True on the short-lived copies from _view()
+    _is_view = False
 
     # pylint: disable=too-many-positional-arguments
     def __init__(
@@ -1564,6 +1593,7 @@ class FOLIO(_OntologyState):
                 + 5 * count / (1 + count)
             )
 
+    @_reads_one_ontology
     def get_subgraph(
         self, iri: str, max_depth: int = DEFAULT_MAX_DEPTH
     ) -> List[OWLClass]:
@@ -1581,6 +1611,7 @@ class FOLIO(_OntologyState):
         """
         return self._walk_class_hierarchy(iri, max_depth, upward=False)
 
+    @_reads_one_ontology
     def get_children(
         self, iri: str, max_depth: int = DEFAULT_MAX_DEPTH
     ) -> List[OWLClass]:
@@ -1597,6 +1628,7 @@ class FOLIO(_OntologyState):
         """
         return self.get_subgraph(iri, max_depth)[1:]
 
+    @_reads_one_ontology
     def get_parents(
         self, iri: str, max_depth: int = DEFAULT_MAX_DEPTH
     ) -> List[OWLClass]:
@@ -1685,6 +1717,20 @@ class FOLIO(_OntologyState):
 
         return iri
 
+    def _view(self) -> "FOLIO":
+        """Return a shallow copy that keeps the present ontology, for several reads.
+
+        The copy shares every index and cache with this graph. Copying the fields
+        is one dictionary update, as is the replacement in refresh(), so a view
+        never mixes two ontologies.
+        """
+        if self._is_view:
+            return self
+        view = object.__new__(type(self))
+        vars(view).update(vars(self))
+        view._is_view = True
+        return view
+
     def __contains__(self, item: str) -> bool:
         """
         Check if an OWL class is in the FOLIO ontology.
@@ -1713,10 +1759,14 @@ class FOLIO(_OntologyState):
             except IndexError:
                 return None
         elif isinstance(item, str):
-            index = self.iri_to_index.get(self.normalize_iri(item), None)
-            if index is not None:
-                return self.classes[index]
-            return None
+            iri = self.normalize_iri(item)
+            # refresh() replaces both fields at once: an index belongs to the
+            # list if the list is the same before and after reading the index.
+            while True:
+                classes = self.classes
+                index = self.iri_to_index.get(iri, None)
+                if classes is self.classes:
+                    return None if index is None else classes[index]
         else:
             raise TypeError("Invalid item type. Must be str or int.")
 
@@ -1736,13 +1786,17 @@ class FOLIO(_OntologyState):
             except IndexError:
                 return None
         elif isinstance(item, str):
-            index = self.iri_to_property_index.get(self.normalize_iri(item), None)
-            if index is not None:
-                return self.object_properties[index]
-            return None
+            iri = self.normalize_iri(item)
+            # see __getitem__()
+            while True:
+                properties = self.object_properties
+                index = self.iri_to_property_index.get(iri, None)
+                if properties is self.object_properties:
+                    return None if index is None else properties[index]
         else:
             raise TypeError("Invalid item type. Must be str or int.")
 
+    @_reads_one_ontology
     def get_by_label(
         self, label: str, include_alt_labels: bool = False
     ) -> List[OWLClass]:
@@ -1770,6 +1824,7 @@ class FOLIO(_OntologyState):
             )
         ]
 
+    @_reads_one_ontology
     def get_properties_by_label(self, label: str) -> List[OWLObjectProperty]:
         """
         Get OWL object properties by label.
@@ -1789,6 +1844,7 @@ class FOLIO(_OntologyState):
             )
         ]
 
+    @_reads_one_ontology
     def get_by_alt_label(
         self, alt_label: str, include_hidden_labels: bool = True
     ) -> List[OWLClass]:
@@ -1829,6 +1885,9 @@ class FOLIO(_OntologyState):
 
         When the graph uses the disk cache, the refreshed ontology replaces the
         cached one, so later graphs load it too.
+
+        Other threads can keep using the graph. Each lookup, traversal, search, or
+        query that overlaps the refresh reads either the old ontology or the new one.
 
         Returns:
             None
@@ -1900,9 +1959,18 @@ class FOLIO(_OntologyState):
                 the prefix, sorted by descending relevance with no duplicates.
                 Callers can modify the list independently.
         """
+        # A cached result is one read; only a new search needs a view.
+        cached = (
+            self._prefix_cache.get(prefix)
+            if case_sensitive
+            else self._ci_prefix_cache.get(prefix.casefold())
+        )
+        if cached is not None:
+            return list(cached)
+        graph = self._view()
         if case_sensitive:
-            return list(self._search_by_prefix_sensitive(prefix))
-        return list(self._search_by_prefix_insensitive(prefix))
+            return list(graph._search_by_prefix_sensitive(prefix))
+        return list(graph._search_by_prefix_insensitive(prefix))
 
     def _rank_prefix_matches(
         self, keys: Iterable[str], prefix: str, case_sensitive: bool
@@ -2072,6 +2140,7 @@ class FOLIO(_OntologyState):
             shared = self._fuzzy_corpora[name] = FuzzyCorpus(texts)
         return shared
 
+    @_reads_one_ontology
     def search_by_label(
         self, label: str, include_alt_labels: bool = True, limit: int = 10
     ) -> List[Tuple[OWLClass, int | float]]:
@@ -2175,6 +2244,7 @@ class FOLIO(_OntologyState):
         # RapidFuzz still fills the page when nothing matches, with scores of zero.
         return [(label_class, score) for label_class, score, _ in results if score > 0]
 
+    @_reads_one_ontology
     def search_by_definition(
         self, definition: str, limit: int = 10
     ) -> List[Tuple[OWLClass, int | float]]:
@@ -2311,9 +2381,10 @@ class FOLIO(_OntologyState):
         Returns:
             str: The formatted LLM input.
         """
+        graph = self._view()
         formatted_classes = []
         for owl_class in owl_classes:
-            parents = [self[parent_iri] for parent_iri in owl_class.sub_class_of]
+            parents = [graph[parent_iri] for parent_iri in owl_class.sub_class_of]
             fields = {
                 "iri": owl_class.iri,
                 "label": owl_class.label,
@@ -2361,6 +2432,9 @@ class FOLIO(_OntologyState):
         if limit <= 0:
             return []
 
+        # The ontology may be refreshed while the model answers; keep to this one.
+        graph = self._view()
+
         # the prompt and the result filter both read the set, so keep one-shot iterables
         search_set = list(search_set)
 
@@ -2387,7 +2461,7 @@ class FOLIO(_OntologyState):
         # format the prompt
         prompt = format_prompt(
             {
-                "items": self.format_classes_for_llm(search_set),
+                "items": graph.format_classes_for_llm(search_set),
                 "instructions": format_instructions(
                     [
                         instruction
@@ -2431,10 +2505,9 @@ class FOLIO(_OntologyState):
                     isinstance(iri, str)
                     and iri not in seen_iris
                     and iri in offered_iris
-                    and iri in self.iri_to_index
+                    and (owl_class := graph[iri]) is not None
                 ):
                     seen_iris.add(iri)
-                    owl_class = self.classes[self.iri_to_index[iri]]
                     relevance = _parse_relevance(result.get("relevance", 0))
                     if include_reason:
                         search_results.append(
@@ -2487,16 +2560,19 @@ class FOLIO(_OntologyState):
         if limit <= 0:
             return []
 
+        # every search set must come from the same ontology
+        graph = self._view()
+
         # get the search sets
         if search_sets is None:
-            search_sets = list(self.get_folio_branches(max_depth=max_depth).values())
+            search_sets = list(graph.get_folio_branches(max_depth=max_depth).values())
 
         # get the responses
         try:
             # gather across the search sets
             search_set_results = await asyncio.gather(
                 *[
-                    self.search_by_llm(
+                    graph.search_by_llm(
                         query,
                         search_set,
                         limit=limit,
@@ -2656,6 +2732,7 @@ class FOLIO(_OntologyState):
             FOLIO_TYPE_IRIS[FOLIOTypes.COMMUNICATION_MODALITY], max_depth=max_depth
         )
 
+    @_reads_one_ontology
     def get_folio_branches(
         self, max_depth: int = DEFAULT_MAX_DEPTH
     ) -> Dict[FOLIOTypes, List[OWLClass]]:
@@ -2943,6 +3020,7 @@ class FOLIO(_OntologyState):
         """
         return list(self._matching_triples(2, obj))
 
+    @_reads_one_ontology
     def query(
         self,
         label: Optional[str] = None,
@@ -3098,6 +3176,7 @@ class FOLIO(_OntologyState):
 
         return results
 
+    @_reads_one_ontology
     def query_properties(
         self,
         label: Optional[str] = None,
@@ -3179,6 +3258,7 @@ class FOLIO(_OntologyState):
 
         return results
 
+    @_reads_one_ontology
     def find_connections(
         self,
         subject_class: str | OWLClass,
