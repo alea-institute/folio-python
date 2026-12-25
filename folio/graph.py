@@ -250,11 +250,14 @@ def _parse_relevance(value: object) -> int | float:
 
 def _nfc(text: str) -> str:
     """Compose accents, so both Unicode spellings of a letter compare equal."""
-    return unicodedata.normalize("NFC", text)
+    # A missing query, such as an absent definition, stays a search for nothing.
+    return unicodedata.normalize("NFC", text) if text else text
 
 
 def _accent_forms(prefix: str) -> List[str]:
     """Return the prefix as given, then its composed and decomposed spellings."""
+    if not prefix:
+        return [prefix]
     return list(
         dict.fromkeys((prefix, _nfc(prefix), unicodedata.normalize("NFD", prefix)))
     )

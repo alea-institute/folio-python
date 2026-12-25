@@ -74,3 +74,24 @@ def test_exact_match_bonus_ignores_the_form(local_graph, queried):
             unicodedata.normalize(queried, "Café"), case_sensitive=case_sensitive
         )
         assert [c.iri for c in found] == [BASE + "b", BASE + "a"]
+
+
+@pytest.mark.skipif(folio.graph.rapidfuzz is None, reason="rapidfuzz is not installed")
+def test_missing_query_still_finds_nothing(local_graph, monkeypatch):
+    """OWLClass.label and .definition can be None, and callers pass them on."""
+    monkeypatch.setenv(kaos_search.SEARCH_BACKEND_ENV, "rapidfuzz")
+    graph = build(local_graph, "NFC")
+
+    assert graph.search_by_label(None) == []
+    assert graph.search_by_label(None, include_alt_labels=False) == []
+    assert graph.search_by_definition(None) == []
+
+
+@pytest.mark.skipif(
+    folio.graph.marisa_trie is None, reason="marisa-trie is not installed"
+)
+@pytest.mark.parametrize("prefix", [None, ""])
+def test_missing_prefix_still_lists_every_class(local_graph, prefix):
+    graph = build(local_graph, "NFC")
+
+    assert len(graph.search_by_prefix(prefix, case_sensitive=True)) == len(LABELS)
