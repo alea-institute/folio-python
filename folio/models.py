@@ -280,8 +280,7 @@ class OWLClass(BaseModel):
             see_also_element = lxml.etree.Element(
                 f"{{{NSMAP['rdfs']}}}seeAlso", nsmap=NSMAP
             )
-            # If it looks like a URI, add it as a resource attribute
-            if see_also.startswith("http"):
+            if _is_iri(see_also):
                 see_also_element.set(f"{{{NSMAP['rdf']}}}resource", see_also)
             else:
                 see_also_element.text = see_also
@@ -342,7 +341,8 @@ class OWLClass(BaseModel):
             note_element.text = note
             owl_class.append(note_element)
 
-        # add the remaining single-valued annotations
+        # add the remaining single-valued annotations; the scheme and the source
+        # are links or text
         for prefix, name, value in (
             ("skos", "historyNote", self.history_note),
             ("skos", "editorialNote", self.editorial_note),
@@ -350,22 +350,16 @@ class OWLClass(BaseModel):
             ("dc", "identifier", self.identifier),
             ("dc", "description", self.description),
             ("v1", "country", self.country),
+            ("dc", "source", self.source),
         ):
             if value:
                 annotation = lxml.etree.SubElement(
                     owl_class, f"{{{NSMAP[prefix]}}}{name}"
                 )
-                annotation.text = value
-
-        # add the source, which is a link or text
-        if self.source:
-            source_element = lxml.etree.SubElement(
-                owl_class, f"{{{NSMAP['dc']}}}source"
-            )
-            if _is_iri(self.source):
-                source_element.set(f"{{{NSMAP['rdf']}}}resource", self.source)
-            else:
-                source_element.text = self.source
+                if name in ("inScheme", "source") and _is_iri(value):
+                    annotation.set(f"{{{NSMAP['rdf']}}}resource", value)
+                else:
+                    annotation.text = value
 
         # return the XML element
         return owl_class
@@ -543,7 +537,7 @@ class OWLClass(BaseModel):
         if self.see_also:
             jsonld_data["rdfs:seeAlso"] = []
             for see_also in self.see_also:
-                if see_also.startswith("http"):
+                if _is_iri(see_also):
                     jsonld_data["rdfs:seeAlso"].append({"@id": see_also})
                 else:
                     jsonld_data["rdfs:seeAlso"].append(see_also)
@@ -604,7 +598,9 @@ class OWLClass(BaseModel):
 
         # add skos in scheme
         if self.in_scheme:
-            jsonld_data["skos:inScheme"] = self.in_scheme
+            jsonld_data["skos:inScheme"] = (
+                {"@id": self.in_scheme} if _is_iri(self.in_scheme) else self.in_scheme
+            )
 
         # add dc identifier
         if self.identifier:

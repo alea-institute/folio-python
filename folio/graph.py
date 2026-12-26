@@ -15,11 +15,13 @@ from __future__ import annotations
 
 # imports
 import asyncio
+import codecs
 import hashlib
 import importlib.util
 import json
 import math
 import os
+import re
 import threading
 import time
 import traceback
@@ -171,6 +173,61 @@ DOWNLOAD_RETRY_DELAYS: Tuple[float, ...] = (1.0, 2.0, 4.0)
 
 # Gateway errors that usually clear on their own. Never add a 4xx status here.
 DOWNLOAD_RETRY_STATUSES = frozenset({502, 503, 504})
+
+# The encoding in an XML declaration
+_XML_ENCODING = re.compile(
+    rb"""<\?xml\s[^>]*?\sencoding\s*=\s*["']([A-Za-z][\w.-]*)["']""", re.ASCII
+)
+
+
+# A byte order mark settles the encoding, whatever the server or the declaration says.
+# UTF-32 comes first, because its little-endian mark begins with that of UTF-16.
+_BYTE_ORDER_MARKS: Tuple[Tuple[bytes, str], ...] = (
+    (codecs.BOM_UTF8, "utf-8-sig"),
+    (codecs.BOM_UTF32_LE, "utf-32"),
+    (codecs.BOM_UTF32_BE, "utf-32"),
+    (codecs.BOM_UTF16_LE, "utf-16"),
+    (codecs.BOM_UTF16_BE, "utf-16"),
+)
+
+
+def _declared_encoding(content: bytes) -> Optional[str]:
+    """Return the encoding that an XML declaration names, if it can be right."""
+    declaration = _XML_ENCODING.match(content)
+    if declaration is None:
+        return None
+    name = declaration.group(1).decode("ascii")
+    try:
+        # The declaration must read the same in the encoding that it names.
+        if declaration.group().decode(name) == declaration.group().decode("ascii"):
+            return name
+    except (LookupError, UnicodeError):
+        pass
+    LOGGER.warning("Ignoring the encoding that the ontology declares: %s", name)
+    return None
+
+
+def _ontology_text(response: httpx.Response) -> str:
+    """
+    Decode a downloaded ontology.
+
+    As RFC 7303 sets out for XML, a byte order mark comes first, then the charset that
+    the server names, then the XML declaration, then UTF-8. An encoding that cannot
+    decode the whole file is passed over: GitHub, for one, calls every file UTF-8.
+    """
+    content = response.content
+    for mark, name in _BYTE_ORDER_MARKS:
+        if content.startswith(mark):
+            return content.decode(name, errors="replace")
+
+    encodings = (response.charset_encoding, _declared_encoding(content), "utf-8")
+    for errors in ("strict", "replace"):
+        for encoding in filter(None, encodings):
+            try:
+                return content.decode(encoding, errors)
+            except (LookupError, UnicodeError):
+                continue
+    return content.decode("utf-8", errors="replace")
 
 
 def _get_ontology(client: httpx.Client, url: str) -> httpx.Response:
@@ -746,7 +803,7 @@ class FOLIO(_OntologyState):
                 response.raise_for_status()
 
                 # return the raw ontology buffer
-                return response.text
+                return _ontology_text(response)
         except httpx.HTTPStatusError as e:
             raise RuntimeError(
                 f"Error loading ontology from {repo_owner}/{repo_name}/{repo_branch}"
@@ -779,7 +836,7 @@ class FOLIO(_OntologyState):
                 response.raise_for_status()
 
                 # return the raw ontology buffer
-                return response.text
+                return _ontology_text(response)
         except httpx.HTTPStatusError as e:
             raise RuntimeError(f"Error loading ontology from {http_url}") from e
 
@@ -1017,10 +1074,11 @@ class FOLIO(_OntologyState):
                 lang = child.attrib.get(self.get_ns_tag("xml", "lang"), None)
                 if lang:
                     owl_class.translations[lang] = child.text
-                visible_alt_labels.add(child.text)
-                # Always add to alternative_labels for search indexing
-                if child.text not in owl_class.alternative_labels:
+                # Always add to alternative_labels for search indexing; an equal hidden
+                # label has an entry of its own (see below).
+                if child.text not in visible_alt_labels:
                     owl_class.alternative_labels.append(child.text)
+                visible_alt_labels.add(child.text)
 
                 # add triple
                 self.triples.append((owl_class.iri, "skos:altLabel", child.text))
@@ -1030,10 +1088,11 @@ class FOLIO(_OntologyState):
             ):
                 # set hidden label
                 owl_class.hidden_label = child.text
-                hidden_labels.add(child.text)
 
                 # add to alternative labels
-                owl_class.alternative_labels.append(child.text)
+                if child.text not in hidden_labels:
+                    owl_class.alternative_labels.append(child.text)
+                hidden_labels.add(child.text)
 
                 # add triple
                 self.triples.append((owl_class.iri, "skos:hiddenLabel", child.text))
@@ -1081,15 +1140,19 @@ class FOLIO(_OntologyState):
 
                 # add triple
                 self.triples.append((owl_class.iri, "skos:editorialNote", child.text))
-            elif (
-                child.tag == self.get_ns_tag("skos", "inScheme")
-                and child.text is not None
-            ):
-                # set in scheme
-                owl_class.in_scheme = child.text
-
-                # add triple
-                self.triples.append((owl_class.iri, "skos:inScheme", child.text))
+            elif child.tag == self.get_ns_tag("skos", "inScheme"):
+                scheme = child.attrib.get(self.get_ns_tag("rdf", "resource"), None)
+                if scheme:
+                    # SKOS schemes are links; text on the same class takes precedence.
+                    if owl_class.in_scheme is None:
+                        owl_class.in_scheme = scheme
+                    # add triple
+                    self.triples.append((owl_class.iri, "skos:inScheme", scheme))
+                elif child.text is not None:
+                    # set in scheme
+                    owl_class.in_scheme = child.text
+                    # add triple
+                    self.triples.append((owl_class.iri, "skos:inScheme", child.text))
             elif (
                 child.tag == self.get_ns_tag("dc", "identifier")
                 and child.text is not None
@@ -1134,6 +1197,14 @@ class FOLIO(_OntologyState):
             else:
                 # raise RuntimeError(f"Unknown tag: {child.tag}")
                 LOGGER.debug("Unknown tag: %s", child.tag)
+
+        # A text in both roles is listed twice, whichever comes first, so that exports
+        # can tell it from one that is only hidden. They write one hidden label, the
+        # last, so list the text of any other once.
+        for text in hidden_labels & visible_alt_labels - {owl_class.hidden_label}:
+            owl_class.alternative_labels.reverse()
+            owl_class.alternative_labels.remove(text)
+            owl_class.alternative_labels.reverse()
 
         # skip invalid classes
         if not owl_class.is_valid() and owl_class.iri != OWL_THING:
@@ -1661,7 +1732,7 @@ class FOLIO(_OntologyState):
 
         while pending:
             current, depth = pending.pop()
-            index = self.iri_to_index.get(self.normalize_iri(current))
+            index = self.iri_to_index.get(self._known_iri(current))
             if index is None:
                 continue
 
@@ -1736,6 +1807,14 @@ class FOLIO(_OntologyState):
         view._is_view = True
         return view
 
+    def _known_iri(self, iri: str) -> str:
+        """Return the IRI as given if a class has it, or else its normalized form.
+
+        normalize_iri() reads an IRI without a slash as a short FOLIO name, so an
+        ontology that uses another form, such as urn:example:lease, needs the first.
+        """
+        return iri if iri in self.iri_to_index else self.normalize_iri(iri)
+
     def __contains__(self, item: str) -> bool:
         """
         Check if an OWL class is in the FOLIO ontology.
@@ -1746,7 +1825,9 @@ class FOLIO(_OntologyState):
         Returns:
             bool: True if the OWL class is in the ontology, False otherwise.
         """
-        return self.normalize_iri(item) in self.iri_to_index
+        # one read of the field, which refresh() can replace; see _known_iri()
+        index = self.iri_to_index
+        return item in index or self.normalize_iri(item) in index
 
     def __getitem__(self, item: str | int) -> Optional[OWLClass]:
         """
@@ -1764,12 +1845,11 @@ class FOLIO(_OntologyState):
             except IndexError:
                 return None
         elif isinstance(item, str):
-            iri = self.normalize_iri(item)
             # refresh() replaces both fields at once: an index belongs to the
             # list if the list is the same before and after reading the index.
             while True:
                 classes = self.classes
-                index = self.iri_to_index.get(iri, None)
+                index = self.iri_to_index.get(self._known_iri(item), None)
                 if classes is self.classes:
                     return None if index is None else classes[index]
         else:
@@ -1791,11 +1871,14 @@ class FOLIO(_OntologyState):
             except IndexError:
                 return None
         elif isinstance(item, str):
-            iri = self.normalize_iri(item)
-            # see __getitem__()
+            # see __getitem__() and _known_iri()
             while True:
                 properties = self.object_properties
-                index = self.iri_to_property_index.get(iri, None)
+                index = self.iri_to_property_index.get(item, None)
+                if index is None:
+                    index = self.iri_to_property_index.get(
+                        self.normalize_iri(item), None
+                    )
                 if properties is self.object_properties:
                     return None if index is None else properties[index]
         else:
@@ -3095,8 +3178,7 @@ class FOLIO(_OntologyState):
         # Pre-compute ancestor set if parent_iri filter specified
         ancestor_iris: Optional[set] = None
         if parent_iri is not None:
-            normalized = self.normalize_iri(parent_iri)
-            descendants = self.get_children(normalized, max_depth=DEFAULT_MAX_DEPTH)
+            descendants = self.get_children(parent_iri, max_depth=DEFAULT_MAX_DEPTH)
             ancestor_iris = {c.iri for c in descendants}
 
         def _text_match(text: Optional[str], pattern: str) -> bool:
@@ -3217,9 +3299,10 @@ class FOLIO(_OntologyState):
 
         import re as _re
 
-        # Normalize IRIs
-        norm_domain = self.normalize_iri(domain_iri) if domain_iri else None
-        norm_range = self.normalize_iri(range_iri) if range_iri else None
+        # A property can name a class that the ontology does not declare, so the IRI
+        # as given counts as well.
+        domains = {domain_iri, self._known_iri(domain_iri)} if domain_iri else None
+        ranges = {range_iri, self._known_iri(range_iri)} if range_iri else None
 
         def _text_match(text: Optional[str], pattern: str) -> bool:
             if text is None:
@@ -3242,9 +3325,9 @@ class FOLIO(_OntologyState):
         results = []
         for prop in self.object_properties:
             # Structural filters
-            if norm_domain is not None and norm_domain not in prop.domain:
+            if domains is not None and domains.isdisjoint(prop.domain):
                 continue
-            if norm_range is not None and norm_range not in prop.range:
+            if ranges is not None and ranges.isdisjoint(prop.range):
                 continue
             if has_inverse is True and not prop.inverse_of:
                 continue
@@ -3292,7 +3375,7 @@ class FOLIO(_OntologyState):
         subject_iri = (
             subject_class.iri
             if isinstance(subject_class, OWLClass)
-            else self.normalize_iri(subject_class)
+            else self._known_iri(subject_class)
         )
 
         property_reference = (
@@ -3320,7 +3403,7 @@ class FOLIO(_OntologyState):
             object_iri = (
                 object_class.iri
                 if isinstance(object_class, OWLClass)
-                else self.normalize_iri(object_class)
+                else self._known_iri(object_class)
             )
         else:
             object_iri = None

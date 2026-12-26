@@ -132,7 +132,7 @@ def test_jsonld_preserves_populated_relationships_and_annotations(populated_clas
         "skos:note": populated_class.notes,
         "skos:historyNote": "Historical note",
         "skos:editorialNote": "Editorial note",
-        "skos:inScheme": "https://example.org/scheme",
+        "skos:inScheme": {"@id": "https://example.org/scheme"},
         "dc:identifier": "road-1",
         "dc:description": "A description",
         "dc:source": "A source",

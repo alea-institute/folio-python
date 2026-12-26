@@ -9,6 +9,7 @@ These can change what existing code receives. Start here when upgrading.
 * `to_jsonld()` writes a valid context. The default vocabulary moves from the `None` key to `@vocab`, so code that reads `["@context"][None]` must read `["@context"]["@vocab"]`. `rdfs:isDefinedBy` links are references (#65)
 * `to_jsonld()` lists each label once, in its own role. Translations appear only with `@language`, and hidden labels only under `skos:hiddenLabel`. `skos:altLabel` is now absent also when a class's only alternative label is hidden, as on 4,065 classes, so read it with `.get()`. A label declared both with and without a language keeps only the tagged form (#73)
 * `to_jsonld()` and `to_owl_xml()` write `source` and `is_defined_by` as a link when the value is an absolute IRI and as text otherwise. In JSON-LD, a linked `dc:source` is `{"@id": ...}`, and a textual `rdfs:isDefinedBy` is `{"@value": ...}` (#72)
+* `to_jsonld()` and `to_owl_xml()` write a `see_also` value as a link when it is an absolute IRI and as text otherwise, by the same rule. Text that began with "http" became an invalid link, which JSON-LD readers drop, and links such as `urn:isbn:...` or `mailto:...` became text. No class on the published ontology is affected (#109)
 * `get_children()`, `get_parents()`, `get_subgraph()`, and the branch getters return each class once. A class with several parents used to appear several times, so counts fall: `get_areas_of_law()` returns 161 classes instead of 174. The order of first appearance is unchanged (#43)
 * `search_by_prefix()` ranks results by relevance in both case modes: primary labels before aliases, then exact matches, shorter labels, shallower classes, and well-referenced locations. California now precedes Caldas for `Cal`, and Tax Law comes first for `Tax`. The same classes match (#33)
 * `search_by_prefix()` finds labels of one or two characters, such as "UK" or "NY". With `marisa-trie` installed it skipped all 675 on the published ontology, so a class known by such a label was missing or ranked by a longer one. No class leaves a result, but the order for one- and two-letter prefixes can change: an exact primary label now comes first, and an exact alias comes first among aliases. Longer prefixes are unaffected
@@ -37,6 +38,7 @@ These can change what existing code receives. Start here when upgrading.
 * Downloads survive transient failures. Timeouts and dropped connections are retried (#37)
 * Downloads also retry HTTP 502, 503, and 504, up to three times, after 1, 2, and 4 seconds; other status errors are never retried. Each attempt allows 10 seconds to connect and 30 seconds for each wait for data (#68)
 * An ontology that starts with an XML encoding declaration parses (#59)
+* A download is read in the encoding that its byte order mark names, or else the server, or else the XML declaration. One that cannot decode the file is passed over, because GitHub calls every text file UTF-8. An `ISO-8859-1` file used to load with its accents replaced by "�", and a UTF-16 file did not load (#118)
 * Cache files are replaced in one step, so a crash or another process never leaves or reads half a file (#39)
 * A damaged cache file no longer breaks every later `FOLIO()` call. It is downloaded again, parsed, and only then replaced. `load_cache()` returns `None` for a file that is not UTF-8 (#69)
 * `FOLIO()` loads when the cache folder cannot be created, read, or written, as in a container with a read-only home folder. Direct `load_cache()` and `save_cache()` calls still raise (#70)
@@ -45,6 +47,7 @@ These can change what existing code receives. Start here when upgrading.
 * Other threads can read a graph while `refresh()` runs. Each lookup, traversal, search, or query reads either the old ontology or the new one, even if an LLM answers in between; it could raise `IndexError`, miss matches, or mix both (#106)
 * `parse_owl()` on a loaded graph adds the new ontology without repeating existing links, and kaos searches include the new classes (#94)
 * `dc:source` links and textual `rdfs:isDefinedBy` values are no longer dropped. On the published ontology, `OWLClass.source` is newly filled on 232 classes and `is_defined_by` on 250 (#72)
+* `skos:inScheme` links, the form that SKOS defines, are no longer dropped: `OWLClass.in_scheme` and the triples have them, and exports write them as links; in JSON-LD, a linked scheme is `{"@id": ...}`. The seven schemes on the published ontology are text and stay text (#110)
 * Object properties without a preferred label keep their links between classes (#48)
 * `FOLIO.list_branches()` returns every page of branches (#49)
 * `FOLIO.list_branches()` uses `GITHUB_TOKEN` or `GH_TOKEN` when one is set, which avoids the anonymous rate limit (#35)
@@ -54,6 +57,7 @@ These can change what existing code receives. Start here when upgrading.
 
 * `for owl_class in folio` visits each class once and stops. It used to yield `None` forever after the last class (#91)
 * `get_by_label()`, `get_by_alt_label()`, and `get_properties_by_label()` return each match once; 8,924 of 70,391 labels returned duplicates. `include_hidden_labels=False` leaves hidden labels out (#55)
+* Classes and properties are found by the IRI that the ontology gives them, even if it has no slash (`urn:example:lease`) or keeps the old `soli.openlegalstandard.org` address. Lookups, traversals, and structural filters returned nothing for these. `query_properties()` also finds properties whose domain or range the ontology does not declare. The published ontology has no such IRIs (#114)
 * Composed and decomposed accents ("é" as one character or two) match each other in `search_by_prefix()` and in RapidFuzz searches. Results keep the ontology's own spelling (#84)
 * The same accents match in `get_by_label()`, `get_by_alt_label()`, `get_properties_by_label()`, `query()`, and `query_properties()`. Regular expressions still match the text as stored (#99)
 * The limit of `search_by_label()` counts distinct classes, so one class with several matching labels no longer crowds out others (#40)
@@ -70,6 +74,7 @@ These can change what existing code receives. Start here when upgrading.
 * Comments and notes are written (#50)
 * Deprecation is written as a typed boolean (#52)
 * History notes, editorial notes, schemes, identifiers, descriptions, sources, and countries are written, and each label is written once. All 18,323 classes now survive a round trip (#56)
+* An alternative label that equals the hidden label is written even if the hidden label comes first in the file. It was lost in that order, in JSON-LD as well. A class with several hidden labels no longer writes the same alternative label twice. On the published ontology, all nine such pairs come in the other order, and no class has two hidden labels (#116)
 
 ### Speed and memory
 
