@@ -4,17 +4,17 @@
 
 ## State
 
-A review compared the library with the published ontology, using two independent readers (`ElementTree` and `rdflib`), and with small hand-made ontologies. Each defect has one pull request with a test that fails on `main`. A second review then tried to break them and replaced three.
+A review compared the library with the published ontology, using two independent readers (`ElementTree` and `rdflib`), and with small hand-made ontologies. Each defect has one pull request with a test that fails on `main`. A second review then tried to break them and replaced three, and a third replaced one of those.
 
 | Pull request | Fix |
 | --- | --- |
 | #114, replaces #108 | Lookups accept an ontology's own IRIs, such as `urn:example:lease` |
 | #109 | `rdfs:seeAlso` exports links as links and prose as text |
 | #110 | `skos:inScheme` links are kept |
-| #115, replaces #111 | Downloads are read in the encoding of their byte order mark, server, or XML declaration |
+| #118, replaces #115 and #111 | Downloads are read in the encoding of their byte order mark, server, or XML declaration |
 | #116, replaces #112 | An alternative label survives after an equal hidden label |
 
-Do not merge #108, #111, #112, or #113. The others merge in any order without conflicts. None changes a result on the published ontology. This file can merge at any time.
+Do not merge #108, #111, #112, #113, #115, or #117. The others merge in any order without conflicts. None changes a result on the published ontology. This file can merge at any time.
 
 ## Verified without a defect
 
@@ -37,7 +37,7 @@ New in this review; none has been changed:
 
 New facts on earlier questions:
 
-- **Short labels** (`2026-12-25-search-speed-order-and-lookups.md`). With `marisa-trie`, 1,838 of 41,398 prefixes of up to three characters miss a class; both case modes count. The branch `claude/fresh-1225-short-labels-in-prefix-search` holds a tested fix without a pull request, because the plan for prefix ranking chose to leave this alone. It removes no result. Without regard to case, it fills 182 two-letter prefixes that found nothing and changes the first result of 278, such as `jp` (now Japan) and `nj` (now New Jersey State Courts). An exact alias still follows every primary label, so New York State Courts is seventh for `NY` and Germany is 241st for `DE`. Recommendation: open it, and decide separately whether an exact alias should come first.
+- **Short labels** (`2026-12-25-search-speed-order-and-lookups.md`). With `marisa-trie`, 1,838 of 41,398 prefixes of up to three characters miss a class; both case modes count. The branch `claude/fresh-1225-short-labels-in-prefix-search` holds a tested fix without a pull request, because the plan for prefix ranking chose to leave this alone. It removes no result. Labels start with 5,695 different pairs of characters. Without regard to case, the fix fills 182 pairs that found nothing and changes the first result of 286, such as `jp` (now Japan) and `nj` (now New Jersey State Courts). An exact alias still follows every primary label, so New York State Courts is seventh for `NY` and Germany is 241st for `DE`. Recommendation: open it, and decide separately whether an exact alias should come first.
 - **Repeated translations** (`2026-12-25-defect-sweep.md`, question 3). They affect 74 classes. A new field for the extra translations would avoid changing `translations`.
 
 ## Known and unfixed
@@ -49,4 +49,4 @@ New facts on earlier questions:
 
 ## Next step
 
-Merge #109, #110, #114, #115, and #116, then answer the questions. The version stays 0.4.2 until the owner decides on a release.
+Merge #109, #110, #114, #116, and #118, then answer the questions. The version stays 0.4.2 until the owner decides on a release.
