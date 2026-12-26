@@ -45,6 +45,7 @@ These can change what existing code receives. Start here when upgrading.
 * Other threads can read a graph while `refresh()` runs. Each lookup, traversal, search, or query reads either the old ontology or the new one, even if an LLM answers in between; it could raise `IndexError`, miss matches, or mix both (#106)
 * `parse_owl()` on a loaded graph adds the new ontology without repeating existing links, and kaos searches include the new classes (#94)
 * `dc:source` links and textual `rdfs:isDefinedBy` values are no longer dropped. On the published ontology, `OWLClass.source` is newly filled on 232 classes and `is_defined_by` on 250 (#72)
+* `skos:inScheme` links, the form that SKOS defines, are no longer dropped: `OWLClass.in_scheme` and the triples have them, and exports write them as links; in JSON-LD, a linked scheme is `{"@id": ...}`. The seven schemes on the published ontology are text and stay text (#110)
 * Object properties without a preferred label keep their links between classes (#48)
 * `FOLIO.list_branches()` returns every page of branches (#49)
 * `FOLIO.list_branches()` uses `GITHUB_TOKEN` or `GH_TOKEN` when one is set, which avoids the anonymous rate limit (#35)
