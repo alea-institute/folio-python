@@ -1759,7 +1759,9 @@ class FOLIO(_OntologyState):
         Returns:
             bool: True if the OWL class is in the ontology, False otherwise.
         """
-        return self._known_iri(item) in self.iri_to_index
+        # one read of the field, which refresh() can replace; see _known_iri()
+        index = self.iri_to_index
+        return item in index or self.normalize_iri(item) in index
 
     def __getitem__(self, item: str | int) -> Optional[OWLClass]:
         """
@@ -3231,9 +3233,10 @@ class FOLIO(_OntologyState):
 
         import re as _re
 
-        # Normalize IRIs
-        norm_domain = self._known_iri(domain_iri) if domain_iri else None
-        norm_range = self._known_iri(range_iri) if range_iri else None
+        # A property can name a class that the ontology does not declare, so the IRI
+        # as given counts as well.
+        domains = {domain_iri, self._known_iri(domain_iri)} if domain_iri else None
+        ranges = {range_iri, self._known_iri(range_iri)} if range_iri else None
 
         def _text_match(text: Optional[str], pattern: str) -> bool:
             if text is None:
@@ -3256,9 +3259,9 @@ class FOLIO(_OntologyState):
         results = []
         for prop in self.object_properties:
             # Structural filters
-            if norm_domain is not None and norm_domain not in prop.domain:
+            if domains is not None and domains.isdisjoint(prop.domain):
                 continue
-            if norm_range is not None and norm_range not in prop.range:
+            if ranges is not None and ranges.isdisjoint(prop.range):
                 continue
             if has_inverse is True and not prop.inverse_of:
                 continue

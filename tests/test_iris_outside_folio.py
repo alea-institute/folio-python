@@ -56,6 +56,36 @@ def test_properties_between_classes(local_graph, base):
     ]
 
 
+@KINDS
+def test_properties_of_undeclared_classes(local_graph, base):
+    graph = local_graph(
+        f"""
+        <owl:ObjectProperty rdf:about="{base}covers"><rdfs:label>covers</rdfs:label>
+          <rdfs:domain rdf:resource="{base}lease"/>
+          <rdfs:range rdf:resource="{base}asset"/></owl:ObjectProperty>
+        """
+    )
+    [covers] = graph.object_properties
+
+    assert graph.query_properties(domain_iri=base + "lease") == [covers]
+    assert graph.query_properties(range_iri=base + "asset") == [covers]
+    assert graph.query_properties(domain_iri=base + "asset") == []
+
+
+def test_an_own_iri_and_its_folio_form_are_two_classes(local_graph):
+    old, new = (
+        f"https://{name}.openlegalstandard.org/lease" for name in ("soli", "folio")
+    )
+    graph = local_graph(
+        f"""
+        <owl:Class rdf:about="{old}"><rdfs:label>Old</rdfs:label></owl:Class>
+        <owl:Class rdf:about="{new}"><rdfs:label>New</rdfs:label></owl:Class>
+        """
+    )
+
+    assert [graph[iri].label for iri in (old, new, "lease")] == ["Old", "New", "New"]
+
+
 def test_short_and_old_forms_still_reach_folio_classes(local_graph):
     graph = load(local_graph, "https://folio.openlegalstandard.org/")
     lease = graph.classes[1]
