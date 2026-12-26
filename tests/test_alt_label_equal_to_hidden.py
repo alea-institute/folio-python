@@ -29,6 +29,27 @@ def test_both_roles_are_exported(local_graph, contents):
     assert restored == parsed
 
 
+@pytest.mark.parametrize("contents", [HIDDEN + HIDDEN + ALT, ALT + HIDDEN + HIDDEN])
+def test_a_repeated_hidden_label_adds_nothing(local_graph, contents):
+    test_both_roles_are_exported(local_graph, contents)
+
+
+@pytest.mark.parametrize("position", [0, 1, 2])
+def test_an_earlier_hidden_label_is_not_exported_twice(local_graph, position):
+    elements = [HIDDEN, "<skos:hiddenLabel>L.L.C.</skos:hiddenLabel>"]
+    elements.insert(position, ALT)
+    graph = local_graph(
+        '<owl:Class rdf:about="https://folio.openlegalstandard.org/Rexample">'
+        f"<rdfs:label>Company</rdfs:label>{''.join(elements)}</owl:Class>"
+    )
+    [parsed] = graph.classes
+
+    assert parsed.to_jsonld()["skos:altLabel"] == ["LLC"]
+    assert parsed.to_jsonld()["skos:hiddenLabel"] == "L.L.C."
+    [restored] = local_graph(parsed.to_owl_xml()).classes
+    assert restored == parsed
+
+
 def test_a_label_that_is_only_hidden_is_not_an_alternative(local_graph):
     graph = local_graph(
         '<owl:Class rdf:about="https://folio.openlegalstandard.org/Rexample">'

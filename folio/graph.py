@@ -1017,8 +1017,8 @@ class FOLIO(_OntologyState):
                 lang = child.attrib.get(self.get_ns_tag("xml", "lang"), None)
                 if lang:
                     owl_class.translations[lang] = child.text
-                # Always add to alternative_labels for search indexing. An equal hidden
-                # label has an entry of its own, whichever of them comes first.
+                # Always add to alternative_labels for search indexing; an equal hidden
+                # label has an entry of its own (see below).
                 if child.text not in visible_alt_labels:
                     owl_class.alternative_labels.append(child.text)
                 visible_alt_labels.add(child.text)
@@ -1031,10 +1031,11 @@ class FOLIO(_OntologyState):
             ):
                 # set hidden label
                 owl_class.hidden_label = child.text
-                hidden_labels.add(child.text)
 
                 # add to alternative labels
-                owl_class.alternative_labels.append(child.text)
+                if child.text not in hidden_labels:
+                    owl_class.alternative_labels.append(child.text)
+                hidden_labels.add(child.text)
 
                 # add triple
                 self.triples.append((owl_class.iri, "skos:hiddenLabel", child.text))
@@ -1135,6 +1136,14 @@ class FOLIO(_OntologyState):
             else:
                 # raise RuntimeError(f"Unknown tag: {child.tag}")
                 LOGGER.debug("Unknown tag: %s", child.tag)
+
+        # A text in both roles is listed twice, whichever comes first, so that exports
+        # can tell it from one that is only hidden. They write one hidden label, the
+        # last, so list the text of any other once.
+        for text in hidden_labels & visible_alt_labels - {owl_class.hidden_label}:
+            owl_class.alternative_labels.reverse()
+            owl_class.alternative_labels.remove(text)
+            owl_class.alternative_labels.reverse()
 
         # skip invalid classes
         if not owl_class.is_valid() and owl_class.iri != OWL_THING:

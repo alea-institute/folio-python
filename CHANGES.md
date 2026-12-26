@@ -69,7 +69,7 @@ These can change what existing code receives. Start here when upgrading.
 * Comments and notes are written (#50)
 * Deprecation is written as a typed boolean (#52)
 * History notes, editorial notes, schemes, identifiers, descriptions, sources, and countries are written, and each label is written once. All 18,323 classes now survive a round trip (#56)
-* An alternative label that equals the hidden label is written even if the hidden label comes first in the file. It was lost in that order, in JSON-LD as well. On the published ontology, all nine such pairs come in the other order (#112)
+* An alternative label that equals the hidden label is written even if the hidden label comes first in the file. It was lost in that order, in JSON-LD as well. A class with several hidden labels no longer writes the same alternative label twice. On the published ontology, all nine such pairs come in the other order, and no class has two hidden labels (#116)
 
 ### Speed and memory
 
