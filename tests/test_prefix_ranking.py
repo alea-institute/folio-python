@@ -313,15 +313,13 @@ def test_unicode_casefold_collisions_and_deterministic_ties(ranked_graph):
     assert results(graph, "STR", True) == [iri("a-road")]
 
 
-def test_ties_ignore_candidate_order_and_short_labels_keep_backend_membership(
+def test_ties_ignore_candidate_order_and_short_labels_match_on_each_backend(
     ranked_graph, prefix_backend, case_sensitive
 ):
     graph = ranked_graph(
         concept("z-tie", "Match") + concept("a-tie", "Match") + concept("short", "Ma")
     )
-    expected = [iri("a-tie"), iri("z-tie")]
-    if prefix_backend is None:
-        expected.insert(0, iri("short"))
+    expected = [iri("short"), iri("a-tie"), iri("z-tie")]
     assert results(graph, "Ma", case_sensitive) == expected
     assert results(graph, "", case_sensitive) == expected
     assert results(graph, "Absent", case_sensitive) == []
