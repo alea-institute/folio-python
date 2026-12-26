@@ -4,17 +4,17 @@
 
 ## State
 
-A review compared the library with the published ontology, using two independent readers (`ElementTree` and `rdflib`), and with small hand-made ontologies. Each defect has one pull request with a test that fails on `main`.
+A review compared the library with the published ontology, using two independent readers (`ElementTree` and `rdflib`), and with small hand-made ontologies. Each defect has one pull request with a test that fails on `main`. A second review then tried to break them and replaced three.
 
 | Pull request | Fix |
 | --- | --- |
-| #108 | Lookups accept an ontology's own IRIs, such as `urn:example:lease` |
+| #114, replaces #108 | Lookups accept an ontology's own IRIs, such as `urn:example:lease` |
 | #109 | `rdfs:seeAlso` exports links as links and prose as text |
 | #110 | `skos:inScheme` links are kept |
-| #111 | Downloads are read in the encoding that their XML names |
-| #112 | An alternative label survives after an equal hidden label |
+| #115, replaces #111 | Downloads are read in the encoding of their byte order mark, server, or XML declaration |
+| #116, replaces #112 | An alternative label survives after an equal hidden label |
 
-They merge in any order without conflicts. None changes a result on the published ontology. This file can merge at any time.
+Do not merge #108, #111, #112, or #113. The others merge in any order without conflicts. None changes a result on the published ontology. This file can merge at any time.
 
 ## Verified without a defect
 
@@ -37,14 +37,16 @@ New in this review; none has been changed:
 
 New facts on earlier questions:
 
-- **Short labels** (`2026-12-25-search-speed-order-and-lookups.md`). With `marisa-trie`, 1,842 of 41,398 prefixes of up to three characters miss a class. The branch `claude/fresh-1225-short-labels-in-prefix-search` holds a tested fix without a pull request, because the plan for prefix ranking chose to leave this alone. It removes no result. It changes the first result of 344 two-letter prefixes. Recommendation: open it.
+- **Short labels** (`2026-12-25-search-speed-order-and-lookups.md`). With `marisa-trie`, 1,838 of 41,398 prefixes of up to three characters miss a class; both case modes count. The branch `claude/fresh-1225-short-labels-in-prefix-search` holds a tested fix without a pull request, because the plan for prefix ranking chose to leave this alone. It removes no result. Without regard to case, it fills 182 two-letter prefixes that found nothing and changes the first result of 278, such as `jp` (now Japan) and `nj` (now New Jersey State Courts). An exact alias still follows every primary label, so New York State Courts is seventh for `NY` and Germany is 241st for `DE`. Recommendation: open it, and decide separately whether an exact alias should come first.
 - **Repeated translations** (`2026-12-25-defect-sweep.md`, question 3). They affect 74 classes. A new field for the extra translations would avoid changing `translations`.
 
 ## Known and unfixed
 
+- An ontology that keeps the old `soli.openlegalstandard.org` addresses is found by full IRI only. Short names such as `folio["RSYBzf149Mi5KE0YtmpUmr"]` and the branch getters look for the new address.
+- Exports write any text of the form `word:word`, such as `Rule:12(b)`, as a link in `see_also`, `source`, `in_scheme`, and `is_defined_by`. A link that contains a space becomes text. The published ontology has neither in `see_also` or `in_scheme`.
 - Text stops at an XML processing instruction or at nested markup. The published ontology has neither. Removing instructions in the parser is not the answer: a test requires that the source tree keep them.
 - One Hebrew label with vowel marks in an unusual order does not match prefixes typed in the standard order.
 
 ## Next step
 
-Merge #108 to #112, then answer the questions. The version stays 0.4.2 until the owner decides on a release.
+Merge #109, #110, #114, #115, and #116, then answer the questions. The version stays 0.4.2 until the owner decides on a release.
