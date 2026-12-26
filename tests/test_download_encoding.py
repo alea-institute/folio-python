@@ -85,6 +85,17 @@ def test_a_byte_order_mark_overrides_the_server(load, charset, declared, codec):
     assert graph[IRI].label == LABEL
 
 
+@pytest.mark.parametrize("charset", [None, "utf-8", "utf-32", "utf-32le", "utf-32be"])
+@pytest.mark.parametrize("order", ["le", "be"])
+def test_a_utf_32_mark_is_not_read_as_utf_16(load, charset, order):
+    content = ("\N{BYTE ORDER MARK}" + document("UTF-32")).encode(f"utf-32-{order}")
+    parameter = f"; charset={charset}" if charset else ""
+
+    graph = load("http", content, f"application/rdf+xml{parameter}")
+
+    assert graph[IRI].label == LABEL
+
+
 @pytest.mark.parametrize("source_type", ["http", "github"])
 @pytest.mark.parametrize("charset", ["utf-8", "us-ascii", "no-such-charset"])
 def test_a_charset_that_cannot_decode_the_file_is_passed_over(
