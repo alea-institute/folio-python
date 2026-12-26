@@ -15,11 +15,13 @@ from __future__ import annotations
 
 # imports
 import asyncio
+import codecs
 import hashlib
 import importlib.util
 import json
 import math
 import os
+import re
 import threading
 import time
 import traceback
@@ -171,6 +173,61 @@ DOWNLOAD_RETRY_DELAYS: Tuple[float, ...] = (1.0, 2.0, 4.0)
 
 # Gateway errors that usually clear on their own. Never add a 4xx status here.
 DOWNLOAD_RETRY_STATUSES = frozenset({502, 503, 504})
+
+# The encoding in an XML declaration
+_XML_ENCODING = re.compile(
+    rb"""<\?xml\s[^>]*?\sencoding\s*=\s*["']([A-Za-z][\w.-]*)["']""", re.ASCII
+)
+
+
+# A byte order mark settles the encoding, whatever the server or the declaration says.
+# UTF-32 comes first, because its little-endian mark begins with that of UTF-16.
+_BYTE_ORDER_MARKS: Tuple[Tuple[bytes, str], ...] = (
+    (codecs.BOM_UTF8, "utf-8-sig"),
+    (codecs.BOM_UTF32_LE, "utf-32"),
+    (codecs.BOM_UTF32_BE, "utf-32"),
+    (codecs.BOM_UTF16_LE, "utf-16"),
+    (codecs.BOM_UTF16_BE, "utf-16"),
+)
+
+
+def _declared_encoding(content: bytes) -> Optional[str]:
+    """Return the encoding that an XML declaration names, if it can be right."""
+    declaration = _XML_ENCODING.match(content)
+    if declaration is None:
+        return None
+    name = declaration.group(1).decode("ascii")
+    try:
+        # The declaration must read the same in the encoding that it names.
+        if declaration.group().decode(name) == declaration.group().decode("ascii"):
+            return name
+    except (LookupError, UnicodeError):
+        pass
+    LOGGER.warning("Ignoring the encoding that the ontology declares: %s", name)
+    return None
+
+
+def _ontology_text(response: httpx.Response) -> str:
+    """
+    Decode a downloaded ontology.
+
+    As RFC 7303 sets out for XML, a byte order mark comes first, then the charset that
+    the server names, then the XML declaration, then UTF-8. An encoding that cannot
+    decode the whole file is passed over: GitHub, for one, calls every file UTF-8.
+    """
+    content = response.content
+    for mark, name in _BYTE_ORDER_MARKS:
+        if content.startswith(mark):
+            return content.decode(name, errors="replace")
+
+    encodings = (response.charset_encoding, _declared_encoding(content), "utf-8")
+    for errors in ("strict", "replace"):
+        for encoding in filter(None, encodings):
+            try:
+                return content.decode(encoding, errors)
+            except (LookupError, UnicodeError):
+                continue
+    return content.decode("utf-8", errors="replace")
 
 
 def _get_ontology(client: httpx.Client, url: str) -> httpx.Response:
@@ -746,7 +803,7 @@ class FOLIO(_OntologyState):
                 response.raise_for_status()
 
                 # return the raw ontology buffer
-                return response.text
+                return _ontology_text(response)
         except httpx.HTTPStatusError as e:
             raise RuntimeError(
                 f"Error loading ontology from {repo_owner}/{repo_name}/{repo_branch}"
@@ -779,7 +836,7 @@ class FOLIO(_OntologyState):
                 response.raise_for_status()
 
                 # return the raw ontology buffer
-                return response.text
+                return _ontology_text(response)
         except httpx.HTTPStatusError as e:
             raise RuntimeError(f"Error loading ontology from {http_url}") from e
 
